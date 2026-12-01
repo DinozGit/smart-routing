@@ -137,7 +137,7 @@ _provider_clients: Dict[str, httpx.AsyncClient] = {}
 
 ```
 app, state, RouterState, cfg, logger, http_client, _provider_clients,
-CONFIG_FILE, PRICES, DEFAULT_MAX_TOKENS, RETRY_ATTEMPTS, RETRY_BACKOFF,
+PRICES, DEFAULT_MAX_TOKENS, RETRY_ATTEMPTS, RETRY_BACKOFF,
 SERVER_CFG, ROUTER_PORT, ADMIN_PORT, ADMIN_HOST, SINGLE_PORT,
 _run_single_port, _run_dual_port,
 post_with_retry, get_provider_client, invalidate_provider_clients,
@@ -145,6 +145,17 @@ resolve_model_spec, smart_route_model, get_role_default_model,
 get_role_fallback_model, get_role_fallback_models, _build_fallback_chain,
 _split_config_model_key, _to_base_factor, _sse_error, log_usage
 ```
+
+⚠️ **`CONFIG_FILE` в фасаде не экспортируется.** После шага 2A код читает
+`app.paths.CONFIG_FILE`; если бы фасад отдавал его по значению, старый паттерн
+`monkeypatch.setattr(router, "CONFIG_FILE", tmp)` продолжал бы «работать», но
+молча — код писал бы в боевой `config.yaml`. Без экспорта такой патч падает
+`AttributeError`, что и нужно: тесты обязаны патчить `app.paths.CONFIG_FILE`.
+По той же причине не экспортируем `__file__`-зависимые пути.
+
+`RETRY_ATTEMPTS`/`RETRY_BACKOFF`/`RETRYABLE_ERRORS`/`REQUEST_TIMEOUT`/
+`CONNECT_TIMEOUT` экспортируются **по значению** — они неизменяемы в рантайме
+и тесты их только читают.
 
 **Список B — экспортируем дополнительно** (внешние контракты, README, удобство;
 тестами не покрыто, но ломать нельзя): `ADMIN_HTML_FILE`, `ROLES_CFG`,
