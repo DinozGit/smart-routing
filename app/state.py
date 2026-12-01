@@ -254,13 +254,20 @@ class RouterState:
 
     def _init_default_config(self):
         """Заполняет self.config дефолтами из config.yaml."""
+        # Источник — config.yaml (ROLES_CFG), а не глобальный state: на холодном
+        # старте state ещё не создан, обращение к нему даёт NameError (B7).
         coord_model = (
-            get_role_default_model("coordinator") or "deepseek/deepseek-v4-pro"
+            get_role_config("coordinator").get("default_model")
+            or "deepseek/deepseek-v4-pro"
         )
         worker_model = (
-            get_role_default_model("worker_default") or "deepseek/deepseek-v4-flash"
+            get_role_config("worker_default").get("default_model")
+            or "deepseek/deepseek-v4-flash"
         )
-        img_model = get_role_default_model("worker_img") or "qwen/qwen3-coder-next"
+        img_model = (
+            get_role_config("worker_img").get("default_model")
+            or "qwen/qwen3-coder-next"
+        )
         self.config = {
             "role_models": {
                 "coordinator": coord_model,

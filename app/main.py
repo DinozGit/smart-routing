@@ -2,6 +2,7 @@
 # Порядок импортов намеренный: config грузит .env раньше, чем runtime читает env.
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -39,9 +40,17 @@ async def lifespan(app: FastAPI):
     yield
     # shutdown: закрываем HTTP-клиенты и сохраняем usage
     state._save_usage()
-    await runtime.http_client.aclose()
+    # Закрытие клиентов ограничено по времени: зависший сокет не должен
+    # блокировать Ctrl+C (B8).
+    try:
+        await asyncio.wait_for(runtime.http_client.aclose(), timeout=5)
+    except Exception as e:
+        logger.warning(f"⚠️ shutdown: aclose не завершился за 5 с: {e}")
     for _client in list(runtime._provider_clients.values()):
-        await _client.aclose()
+        try:
+            await asyncio.wait_for(_client.aclose(), timeout=5)
+        except Exception as e:
+            logger.warning(f"⚠️ shutdown: aclose провайдера не завершился за 5 с: {e}")
     runtime._provider_clients.clear()
 
 
@@ -83,6 +92,7 @@ def _run_single_port():
         host=ADMIN_HOST,
         port=ROUTER_PORT,
         reload=False,
+        timeout_graceful_shutdown=10,
     )
 
 
@@ -99,6 +109,7 @@ def _run_dual_port():
             port=ADMIN_PORT,
             reload=False,
             log_level="warning",
+            timeout_graceful_shutdown=10,
         )
         admin_server = uvicorn.Server(admin_config)
         asyncio.run(admin_server.serve())
@@ -114,6 +125,7 @@ def _run_dual_port():
         host=ADMIN_HOST,
         port=ROUTER_PORT,
         reload=False,
+        timeout_graceful_shutdown=10,
     )
 
 
