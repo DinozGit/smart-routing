@@ -485,3 +485,34 @@ app.main.app` + `router.state is app.state.state`. Дешёвая страхов
 5. 💰 Money → «Update from CBR» меняет курс без рестарта; лимит + block → 402.
 6. `curl /health`, `curl /v1/models`, один запрос через `/v1/chat/completions`.
 7. `git --no-optional-locks status --short` — чисто, кроме gitignored runtime-файлов.
+
+## 9. Статус выполнения
+
+Все волны 0–3 выполнены, волна 4 (документация) — этот раздел.
+
+| Волна | Коммиты | Результат |
+|---|---|---|
+| 0. Hygiene | `0270244`, `ec29fd9`, `dad03cf` | `aclose()` вместо `close()`, B2-nit, дерево почищено; +9 тестов |
+| 1. Frontend | `e65b20b` | `admin.html` 3419 строк → `app/static/{admin.html,admin.css,admin.js}`; CSS/JS сверены дословно |
+| 2A. Leaves | `86d9039`, `4161f80` | `app/{paths,logging_setup,config,runtime}.py`; харнесс переведён на `app.*` |
+| 2B. State | `846605b` | `app/state.py` (901 строка); `router.py` 2731 → 1858 |
+| 2C+2D | `e78f7aa` | `app/{routing,usage,proxy}.py`; `router.py` 1858 → 1390 |
+| 2E. API | `037bf6d`, `5d7e96a` | 26 маршрутов → `app/api/*`, `app/main.py`; `router.py` → 76 строк |
+| 3. `data/` | `e1cf69d` | `models_cache.json`/`usage.json` → `data/`, `.gitkeep` |
+
+Итог: `router.py` **2811 → 76 строк**, 26 маршрутов сохранены, `import router`
+полностью совместим, **337 тестов зелёные** после каждой волны.
+
+Что осталось за пределами автоматики:
+
+1. **Рестарт запущенного роутера.** Процесс, стартовавший до спринта, держит
+   старые пути и пересоздаёт корневой `usage.json`. После `Ctrl+C` +
+   `venv\Scripts\python.exe router.py` запись идёт в `data/usage.json`,
+   корневые `usage.json`/`models_cache.json` можно удалить.
+2. **Ручной чек-лист §8** (браузерная часть).
+3. `git push origin main`.
+
+Замечено при выполнении: `_init_default_config` вызывает `get_role_default_model`,
+который читает глобальный `state` до его создания — `NameError` при
+отсутствии/битом `routing.json`. Баг латентный (в репозитории файл есть),
+перенос его сохранил намеренно. Кандидат в бэклог.

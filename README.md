@@ -304,7 +304,7 @@ budgets:
     routerai: 1000       # лимит в базовой валюте (₽)
 ```
 
-Расход копится в `usage.json` (переживает рестарт, сбрасывается при смене периода).
+Расход копится в `data/usage.json` (переживает рестарт, сбрасывается при смене периода).
 `warn` — только лог и бейдж в админке; `block` — провайдер исключается из цепочки,
 явный запрос получает `402`.
 
@@ -354,14 +354,42 @@ budgets:
 
 ---
 
+## Структура проекта
+
+```
+app/
+  main.py            # FastAPI-приложение, lifespan, статика, запуск
+  paths.py           # PROJECT_ROOT, DATA_DIR, STATIC_DIR, пути к файлам
+  runtime.py         # общий HTTP-клиент и кэш SSL-клиентов
+  config.py          # cfg, роли, PRICES, константы
+  state.py           # RouterState: routing.json, каталог моделей, статистика
+  routing.py         # resolve_model_spec, smart_route_model, fallback-цепочки
+  proxy.py           # post_with_retry, инвалидация SSL-клиентов, SSE
+  usage.py           # учёт стоимости и валют
+  api/               # эндпоинты по доменам: chat, models, providers, money, config, logs, admin
+  static/            # admin.html, admin.css, admin.js
+  logging_setup.py   # logger и кольцевой буфер логов
+
+data/                # models_cache.json, usage.json — генерируются, в git не попадают
+router.py            # тонкий фасад: реэкспорт app.* и точка входа
+config.yaml          # провайдеры, роли, валюты, бюджеты
+routing.json         # роли → модели, агент → роль, промпты
+```
+
+`router.py` остаётся точкой входа и сохраняет обратную совместимость:
+`import router` даёт `app`, `state`, `cfg`, `post_with_retry`, `http_client` и т.д.
+Поэтому работают и `python router.py`, и `uvicorn router:app`.
+
+---
+
 ## Конфигурация
 
 | Файл | Что хранит | В git? |
 |---|---|---|
 | `config.yaml` | провайдеры, роли, валюты, ручные override'ы цен | ✅ |
 | `routing.json` | роли → модели, агент → роль, промпты | ✅ (runtime-конфиг) |
-| `models_cache.json` | кеш каталога моделей | ❌ генерируется |
-| `usage.json` | накопленный расход по провайдерам (для бюджетов) | ❌ генерируется |
+| `data/models_cache.json` | кеш каталога моделей | ❌ генерируется |
+| `data/usage.json` | накопленный расход по провайдерам (для бюджетов) | ❌ генерируется |
 | `.env` | API-ключи | ❌ |
 
 Ручные override'ы цен нужны только для моделей, которых **нет в каталоге**
