@@ -21,6 +21,7 @@ from app import runtime
 from app.state import state
 from app.api import (
     admin,
+    anthropic,
     chat,
     config as config_api,
     logs,
@@ -67,6 +68,7 @@ app.include_router(logs.router)
 app.include_router(config_api.router)
 app.include_router(providers.router)
 app.include_router(chat.router)
+app.include_router(anthropic.router)
 
 
 # ============================================================
