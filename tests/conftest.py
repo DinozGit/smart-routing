@@ -2,6 +2,7 @@
 SmartRouter — общие фикстуры для тестов.
 """
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -59,6 +60,8 @@ def isolate_config(tmp_path):
     orig_models_cache_file = router.state.models_cache_file
     orig_config = dict(router.state.config)
     orig_available_models = dict(router.state.available_models)
+    orig_usage_file = getattr(router.state, "usage_file", None)
+    orig_usage = copy.deepcopy(getattr(router.state, "usage", {}))
 
     # Берём модели из ROLES_CFG напрямую (НЕ через get_role_default_model —
     # она уже читает из state.config, который ещё не подменён)
@@ -107,6 +110,8 @@ def isolate_config(tmp_path):
     # Подменяем пути и перезагружаем
     router.state.config_file = tmp_routing
     router.state.models_cache_file = tmp_models
+    # usage.json — в tmp: log_usage пишет файл, реальный не трогаем
+    router.state.usage_file = tmp_path / "usage.json"
     router.state.config = dict(routing_data)
     router.state.available_models = {}
     router.state.models_by_provider = {}
@@ -119,6 +124,9 @@ def isolate_config(tmp_path):
     router.state.models_cache_file = orig_models_cache_file
     router.state.config = orig_config
     router.state.available_models = orig_available_models
+    if orig_usage_file is not None:
+        router.state.usage_file = orig_usage_file
+    router.state.usage = orig_usage
     # models_by_provider и provider_last_sync не восстанавливаем — 
     # следующий тест начнёт с чистого листа
     router.state.models_by_provider = {}

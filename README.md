@@ -286,10 +286,48 @@ currency:
 | `total_cost` | сумма **в базовой валюте** (₽) |
 | `by_currency` | суммы **в native-валютах**: `{"RUB": 383.12, "USD": 12.45}` |
 | `usd_equivalent` | эквивалент в долларах по `usd_rate` |
+| `by_provider` | расход по провайдеру **в базовой валюте**: `{"routerai": {"cost": 12.3, "requests": 4, "input": 0, "output": 0}}` |
+| `budget_blocks` | сколько запросов отклонено из-за исчерпанного бюджета (`action: block`) |
 
 ```bash
 curl -s http://localhost:8765/stats | python -m json.tool
 ```
+
+### Бюджеты по провайдеру
+
+```yaml
+budgets:
+  enabled: true
+  period: monthly        # daily | monthly | total
+  action: warn           # warn | block
+  providers:
+    routerai: 1000       # лимит в базовой валюте (₽)
+```
+
+Расход копится в `usage.json` (переживает рестарт, сбрасывается при смене периода).
+`warn` — только лог и бейдж в админке; `block` — провайдер исключается из цепочки,
+явный запрос получает `402`.
+
+Курс обновляется кнопкой «Update from CBR» на вкладке **💰 Money** или через
+`POST /currency/refresh`.
+
+### Цепочки fallback (кросс-провайдерные)
+
+`routing.json` → `role_fallbacks.<role>` — упорядоченный список. Обычно:
+та же модель у другого провайдера, затем более дешёвая альтернатива.
+
+```json
+"role_fallbacks": {
+  "coordinator": [
+    "openrouter::deepseek/deepseek-v4.1-flash-1017",
+    "routerai::deepseek/deepseek-v4-flash"
+  ]
+}
+```
+
+Пустой список `[]` — «без fallback» (явно). Для моделей, заданных клиентом явно
+(`provider::model`), кросс-провайдерный failover включается флагом
+`cross_provider_fallback_for_explicit` (default `false`, fail-closed).
 
 ---
 
@@ -309,6 +347,10 @@ curl -s http://localhost:8765/stats | python -m json.tool
 | `GET`/`PUT` | `/roles[/{name}]/tuning` | Параметры и промпты ролей |
 | `GET` | `/models/available` | Каталог моделей, сгруппированный по провайдерам |
 | `POST` | `/models/sync` | Синхронизация каталога (тело `{"provider": "..."}` — опционально) |
+| `GET` | `/roles/{name}/chain` | Эффективная цепочка fallback роли с ценами/провайдерами |
+| `GET`/`PUT` | `/currency` | Курс валют (ручная установка, persist в `config.yaml`) |
+| `POST` | `/currency/refresh` | Обновить курс с ЦБ РФ (`502` при ошибке, курс не меняется) |
+| `GET`/`PUT` | `/budgets` | Лимиты по провайдерам + расход + процент
 
 ---
 
@@ -319,6 +361,7 @@ curl -s http://localhost:8765/stats | python -m json.tool
 | `config.yaml` | провайдеры, роли, валюты, ручные override'ы цен | ✅ |
 | `routing.json` | роли → модели, агент → роль, промпты | ✅ (runtime-конфиг) |
 | `models_cache.json` | кеш каталога моделей | ❌ генерируется |
+| `usage.json` | накопленный расход по провайдерам (для бюджетов) | ❌ генерируется |
 | `.env` | API-ключи | ❌ |
 
 Ручные override'ы цен нужны только для моделей, которых **нет в каталоге**

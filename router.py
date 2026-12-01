@@ -151,6 +151,7 @@ def get_role_fallback_models(role_name: str) -> list[str]:
         if isinstance(value, str):
             if value.strip():
                 return [value]
+            return []  # пустая строка — без fallback
         elif isinstance(value, list):
             filtered = [
                 x for x in value if isinstance(x, str) and x.strip()
@@ -164,6 +165,7 @@ def get_role_fallback_models(role_name: str) -> list[str]:
                         seen.add(x)
                         deduped.append(x)
                 return deduped
+            return []  # пустой список — без fallback
 
     # 2. fallback_model из config.yaml
     role = get_role_config(role_name)
@@ -195,12 +197,20 @@ def _build_fallback_chain(spec: str, role: str) -> list[str]:
     """
     Строит цепочку [spec] + fallback'и роли (единое для streaming/non-streaming).
     Дубликаты и совпадение с spec отбрасываются, порядок сохраняется.
-    При role == "" → только [spec] (fallback не применяется).
+    При role == "" → [spec] (+ кросс-провайдерные дубли при флаге D8).
     """
     chain = [spec]
     for fb in (get_role_fallback_models(role) if role else []):
         if fb and fb not in chain:
             chain.append(fb)
+    if not role and state.config.get("cross_provider_fallback_for_explicit", False):
+        if "::" in spec:
+            prov, mid = spec.split("::", 1)
+            for p_name, model_ids in state.models_by_provider.items():
+                if p_name != prov and mid in model_ids:
+                    fb = p_name + "::" + mid
+                    if fb not in chain:
+                        chain.append(fb)
     return chain
 
 
@@ -248,15 +258,23 @@ class RouterState:
             "usd_rate": float(cfg.get("currency", {}).get("usd_rate", 90.0)),
             "by_currency": {},
             "usd_equivalent": 0.0,
+            "by_provider": {},
             "by_model": {},
             "routed_count": 0,
             "not_routed_count": 0,
             "fallback_count": 0,
+            "budget_blocks": 0,
             "started_at": time.time(),
         }
         self.quota = {"last_check": 0, "is_ok": True}
         self.config_lock = asyncio.Lock()  # Защита от конкурентной записи файла
         self.models_lock = asyncio.Lock()  # Защита models_cache.json
+        self.usage_file = Path(__file__).parent / "usage.json"
+        self._usage_dirty = False
+        self._last_usage_flush = 0.0
+        self._load_usage()
+        self.currency_source = "manual"
+        self.currency_updated_at = None
         # Провайдеры в runtime (из config.yaml)
         self.providers = cfg.get("providers", {})
         self.default_provider = self._determine_active_provider()
@@ -906,6 +924,57 @@ class RouterState:
         """Атомарная запись JSON-конфига (tmp + os.replace)."""
         RouterState._atomic_write(path, json.dumps(data, indent=2, ensure_ascii=False))
 
+    def _load_usage(self):
+        """Загружает usage.json при старте; сбрасывает при смене периода."""
+        self.usage = {
+            "period": self._current_period(),
+            "base_currency": cfg.get("currency", {}).get("base", "RUB"),
+            "providers": {},
+            "total_cost": 0.0,
+        }
+        if not self.usage_file.exists():
+            return
+        try:
+            data = json.loads(self.usage_file.read_text(encoding="utf-8"))
+            if data.get("period") == self.usage["period"]:
+                self.usage = data
+        except Exception:
+            logger.warning("Не удалось загрузить usage.json, начинаем с чистого листа")
+        # Восстанавливаем расход по провайдерам (нужно для enforcement бюджетов)
+        providers = self.usage.get("providers")
+        if isinstance(providers, dict) and providers:
+            bp = self.stats.setdefault("by_provider", {})
+            for p_name, rec in providers.items():
+                if not isinstance(rec, dict):
+                    continue
+                bp[p_name] = {
+                    "cost": float(rec.get("cost", 0.0)),
+                    "requests": int(rec.get("requests", 0)),
+                    "input": int(rec.get("input", 0)),
+                    "output": int(rec.get("output", 0)),
+                }
+
+    def _current_period(self) -> str:
+        """Текущий календарный период (YYYY-MM)."""
+        return time.strftime("%Y-%m", time.localtime())
+
+    def _save_usage(self):
+        """Атомарно записывает usage.json."""
+        try:
+            RouterState._atomic_write(
+                self.usage_file,
+                json.dumps(self.usage, indent=2, ensure_ascii=False),
+            )
+            self._usage_dirty = False
+            self._last_usage_flush = time.time()
+        except Exception as e:
+            logger.warning(f"Не удалось записать usage.json: {e}")
+
+    def _flush_usage(self):
+        """Дебаунс записи usage.json — не чаще 1 раза за 5 секунд."""
+        if self._usage_dirty and time.time() - self._last_usage_flush > 5:
+            self._save_usage()
+
 
 state = RouterState()
 
@@ -1016,6 +1085,35 @@ def log_usage(model: str, input_tokens: int, output_tokens: int):
     # Конвертация в базовую валюту через _to_base_factor
     factor = _to_base_factor(currency)
     state.stats["total_cost"] += cost * factor  # в базовой валюте
+    # По-провайдерный учёт (в базовой валюте)
+    state.stats.setdefault('by_provider', {})
+    if provider:
+        if provider not in state.stats["by_provider"]:
+            state.stats["by_provider"][provider] = {
+                "cost": 0.0,
+                "requests": 0,
+                "input": 0,
+                "output": 0,
+            }
+        state.stats["by_provider"][provider]["cost"] += cost * factor
+        state.stats["by_provider"][provider]["requests"] += 1
+        state.stats["by_provider"][provider]["input"] += input_tokens
+        state.stats["by_provider"][provider]["output"] += output_tokens
+
+    # Персистентность расхода (usage.json) — бюджеты переживают рестарт
+    if provider:
+        if not hasattr(state, "usage"):
+            state._load_usage()
+        usage_providers = state.usage.setdefault("providers", {})
+        urec = usage_providers.setdefault(
+            provider, {"cost": 0.0, "requests": 0, "input": 0, "output": 0}
+        )
+        urec["cost"] += cost * factor
+        urec["requests"] += 1
+        urec["input"] += input_tokens
+        urec["output"] += output_tokens
+        state.usage["total_cost"] = state.usage.get("total_cost", 0.0) + cost * factor
+        state._usage_dirty = True
 
     # По-валютный учёт (в native-валюте) — пропускаем NONE (бесплатные модели)
     if currency != "NONE":
@@ -1024,7 +1122,7 @@ def log_usage(model: str, input_tokens: int, output_tokens: int):
         state.stats["by_currency"][currency] += cost
 
     # USD-эквивалент (из native-стоимости)
-    usd_rate = state.stats.get("usd_rate", 90.0)
+    usd_rate = float(cfg.get("currency", {}).get("usd_rate", 90.0))
     if currency == "USD":
         state.stats["usd_equivalent"] += cost
     elif currency == "NONE":
@@ -1039,6 +1137,7 @@ def log_usage(model: str, input_tokens: int, output_tokens: int):
             "input": 0,
             "output": 0,
             "cost": 0.0,
+            "cost_base": 0.0,
         }
 
     model_stat = state.stats["by_model"][model]
@@ -1046,10 +1145,12 @@ def log_usage(model: str, input_tokens: int, output_tokens: int):
     model_stat["input"] += input_tokens
     model_stat["output"] += output_tokens
     model_stat["cost"] += cost
+    model_stat["cost_base"] += cost * factor
 
     logger.info(
         f"\U0001f4b0 {model}: In {input_tokens} | Out {output_tokens} | Cost {cost:.6f} {currency}"
     )
+    state._flush_usage()
 
 
 # ============================================================
@@ -1287,7 +1388,8 @@ def smart_route_model(
 async def lifespan(app: FastAPI):
     """Современный способ задать startup/shutdown (заменяет @app.on_event)."""
     yield
-    # shutdown: закрываем HTTP-клиенты
+    # shutdown: закрываем HTTP-клиенты и сохраняем usage
+    state._save_usage()
     await http_client.aclose()
     for _client in list(_provider_clients.values()):
         await _client.aclose()
@@ -1548,6 +1650,105 @@ async def get_stats():
     return state.stats
 
 
+@app.get("/currency")
+async def get_currency():
+    """Текущий курс валют."""
+    currency_cfg = cfg.get("currency", {})
+    return {
+        "base": currency_cfg.get("base", "RUB"),
+        "usd_rate": float(currency_cfg.get("usd_rate", 90.0)),
+        "source": getattr(state, "currency_source", "manual"),
+        "updated_at": getattr(state, "currency_updated_at", None),
+    }
+
+
+@app.put("/currency")
+async def put_currency(request: Request):
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    rate = float(data.get("usd_rate", 0))
+    if rate <= 0:
+        raise HTTPException(status_code=400, detail="usd_rate must be > 0")
+    cfg["currency"]["usd_rate"] = rate
+    state.stats["usd_rate"] = rate
+    state.currency_source = "manual"
+    state.currency_updated_at = time.time()
+    await state.save_config_yaml()
+    return {"usd_rate": rate}
+
+
+@app.post("/currency/refresh")
+async def refresh_currency(request: Request):
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get("https://www.cbr-xml-daily.ru/daily_json.js")
+            resp.raise_for_status()
+            data = resp.json()
+            rate = float(data["Valute"]["USD"]["Value"])
+    except Exception:
+        raise HTTPException(status_code=502, detail="Cannot fetch CBR rate")
+    cfg["currency"]["usd_rate"] = rate
+    state.stats["usd_rate"] = rate
+    state.currency_source = "cbr"
+    state.currency_updated_at = time.time()
+    await state.save_config_yaml()
+    return {"usd_rate": rate, "source": "cbr"}
+
+
+@app.get("/budgets")
+async def get_budgets():
+    """Текущие бюджеты и расход по провайдерам."""
+    budgets = cfg.get("budgets", {})
+    base = cfg.get("currency", {}).get("base", "RUB")
+    result = {
+        "enabled": budgets.get("enabled", False),
+        "period": budgets.get("period", "monthly"),
+        "action": budgets.get("action", "warn"),
+        "base_currency": base,
+        "providers": {},
+    }
+    for name, limit in (budgets.get("providers") or {}).items():
+        if limit is None:
+            continue
+        spent = state.stats.get("by_provider", {}).get(name, {}).get("cost", 0.0)
+        limit_f = float(limit)
+        result["providers"][name] = {
+            "limit": limit_f,
+            "spent": spent,
+            "remaining": limit_f - spent,
+            "percent": (spent / limit_f * 100) if limit_f else 0.0,
+            "exceeded": spent >= limit_f,
+        }
+    return result
+
+
+@app.put("/budgets")
+async def put_budgets(request: Request):
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    cfg.setdefault("budgets", {})
+    if "enabled" in data:
+        cfg["budgets"]["enabled"] = bool(data["enabled"])
+    if "period" in data:
+        cfg["budgets"]["period"] = data["period"]
+    if "action" in data:
+        cfg["budgets"]["action"] = data["action"]
+    if "providers" in data and isinstance(data["providers"], dict):
+        provs = cfg["budgets"].setdefault("providers", {})
+        for p_name, limit in data["providers"].items():
+            if limit is None or limit == "":
+                provs.pop(p_name, None)
+            else:
+                provs[p_name] = float(limit)
+    await state.save_config_yaml()
+    return await get_budgets()
+
+
 @app.get("/logs")
 async def get_logs(level: str = Query(None), limit: int = Query(50)):
     """Возвращает логи из кольцевого буфера."""
@@ -1597,6 +1798,29 @@ async def get_roles():
             "context_limit": context_limit,
         }
     return {"roles": roles}
+
+
+@app.get("/roles/{name}/chain")
+async def get_role_chain(name: str):
+    """Эффективная цепочка fallback для роли с данными о провайдерах."""
+    role_model = get_role_default_model(name) or ""
+    chain_specs = _build_fallback_chain(role_model, name)
+    result = []
+    for spec in chain_specs:
+        prov, mid = (spec.split("::", 1) if "::" in spec else (None, spec))
+        info = state.get_model_info(mid, prov) if prov else None
+        if not info:
+            info = state.get_model_info(mid)
+        result.append({
+            "spec": spec,
+            "provider": prov,
+            "model_id": mid,
+            "input_price_1m": (info or {}).get("input_price_1m", 0),
+            "output_price_1m": (info or {}).get("output_price_1m", 0),
+            "currency": (info or {}).get("currency", "RUB"),
+            "supports_images": (info or {}).get("supports_images", False),
+        })
+    return {"role": name, "chain": result}
 
 
 @app.get("/roles/tuning")
@@ -1722,11 +1946,47 @@ async def update_config(request: Request):
                 else:
                     models = []
                 for m in models:
-                    if not _model_in_catalog(m):
-                        warnings.append(
-                            f"role_fallbacks.{role}: модель '{m}' "
-                            f"не найдена в каталоге"
+                    try:
+                        if not _model_in_catalog(m):
+                            warnings.append(
+                                f"role_fallbacks.{role}: модель '{m}' "
+                                f"не найдена в каталоге"
+                            )
+                            continue
+                        # Дубликат primary
+                        primary = (
+                            state.config.get("role_models", {}).get(role)
+                            or get_role_default_model(role)
                         )
+                        if m == primary:
+                            warnings.append(
+                                f"role_fallbacks.{role}: модель '{m}' "
+                                f"дублирует primary"
+                            )
+                        # Провайдер выключен / нет ключа
+                        if "::" in m:
+                            prov, _ = m.split("::", 1)
+                            if prov not in state.providers:
+                                continue
+                            if not state.is_provider_enabled(prov):
+                                warnings.append(
+                                    f"role_fallbacks.{role}: провайдер '{prov}' выключен"
+                                )
+                            key_env = state.get_provider_key_env(prov)
+                            if not os.getenv(key_env, ""):
+                                warnings.append(
+                                    f"role_fallbacks.{role}: нет ключа для '{prov}'"
+                                )
+                        # Для worker_img — проверка vision
+                        if role == "worker_img":
+                            mid = m.split("::", 1)[1] if "::" in m else m
+                            info = state.get_model_info(mid)
+                            if info and not info.get("supports_images", False):
+                                warnings.append(
+                                    f"role_fallbacks.{role}: '{m}' не поддерживает изображения"
+                                )
+                    except Exception as e:
+                        warnings.append(f"role_fallbacks.{role}: проверка не удалась: {e}")
 
         await state.save_config(new_config)
         return {"status": "ok", "config": state.config, "warnings": warnings}
@@ -2183,6 +2443,22 @@ async def proxy(request: Request):
             return f"base_url не настроен для провайдера '{prov}'"
         return None
 
+
+    def _budget_block_reason(prov: str) -> str | None:
+        """Проверяет бюджет провайдера. Возвращает причину блокировки или None."""
+        budgets = cfg.get("budgets", {})
+        if not budgets.get("enabled", False):
+            return None
+        if budgets.get("action", "warn") != "block":
+            return None
+        limit = (budgets.get("providers") or {}).get(prov)
+        if limit is None:
+            return None
+        spent = state.stats.get("by_provider", {}).get(prov, {}).get("cost", 0.0)
+        if spent >= float(limit):
+            return f"Provider '{prov}' budget exceeded"
+        return None
+
     is_stream = body.get("stream", False)
 
     # A2: единая цепочка для streaming и non-streaming
@@ -2234,6 +2510,21 @@ async def proxy(request: Request):
                         return
                     logger.warning(
                         f"\u26a0\ufe0f Stream fallback skip (no url): {chain_spec}"
+                    )
+                    continue
+
+                budget_error = _budget_block_reason(chain_provider)
+                if budget_error:
+                    state.stats["budget_blocks"] = (
+                        state.stats.get("budget_blocks", 0) + 1
+                    )
+                    if is_last:
+                        yield _sse_error(
+                            budget_error, "payment_required", 402
+                        )
+                        return
+                    logger.warning(
+                        f"⚠️ Stream fallback skip (budget): {chain_spec}"
                     )
                     continue
 
@@ -2370,7 +2661,17 @@ async def proxy(request: Request):
             if url_error:
                 if is_last:
                     raise HTTPException(status_code=502, detail=url_error)
-                logger.warning(f"\u26a0\ufe0f Fallback skip (no url): {chain_spec}")
+                logger.warning(f"⚠️ Fallback skip (no url): {chain_spec}")
+                continue
+
+            budget_error = _budget_block_reason(chain_provider)
+            if budget_error:
+                state.stats["budget_blocks"] = (
+                    state.stats.get("budget_blocks", 0) + 1
+                )
+                if is_last:
+                    raise HTTPException(status_code=402, detail=budget_error)
+                logger.warning(f"⚠️ Fallback skip (budget): {chain_spec}")
                 continue
 
             target_url = state.get_provider_url(chain_provider)

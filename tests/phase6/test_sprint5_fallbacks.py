@@ -100,12 +100,14 @@ class TestFallbackChainOrderAndDedup:
             "routerai::b",
         ]
 
-    def test_empty_fallback_falls_back_to_auto_rule(self):
-        """Пустой список → приоритет 3: авто-правило (coordinator → worker_default)."""
+    def test_empty_fallback_returns_empty_list(self):
+        """Пустой список → явный 'без fallback', возвращаем [] (не авто-правило)."""
         _set_role_fallbacks({"coordinator": []})
+        assert router.get_role_fallback_models("coordinator") == []
+        # Также проверяем, что авто-правило НЕ срабатывает при явном []
         worker_model = router.get_role_default_model("worker_default")
-        assert worker_model
-        assert router.get_role_fallback_models("coordinator") == [worker_model]
+        # worker_model может быть установлен, но get_role_fallbackModels вернет []
+        assert router.get_role_fallback_models("coordinator") == []
 
     def test_build_chain_drops_spec_and_duplicates(self):
         _set_role_fallbacks(
@@ -172,7 +174,11 @@ class TestRolesEndpointFallbackModels:
 class TestPostConfigRoleFallbacks:
     """``POST /config`` принимает строку и список, отвечает ``warnings``."""
 
-    async def test_post_config_accepts_string(self, client):
+    async def test_post_config_accepts_string(
+        self, client, monkeypatch, clean_providers
+    ):
+        # Канонические провайдеры + ключ → нет предупреждений о ключе.
+        monkeypatch.setenv("ROUTERAI_KEY", "test-key")
         _install_catalog([("routerai", "known-model", 1000)])
 
         resp = await client.post(
@@ -191,7 +197,11 @@ class TestPostConfigRoleFallbacks:
             "routerai::known-model"
         ]
 
-    async def test_post_config_accepts_list_and_preserves_order(self, client):
+    async def test_post_config_accepts_list_and_preserves_order(
+        self, client, monkeypatch, clean_providers
+    ):
+        monkeypatch.setenv("ROUTERAI_KEY", "test-key")
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
         _install_catalog(
             [
                 ("routerai", "model-a", 1000),

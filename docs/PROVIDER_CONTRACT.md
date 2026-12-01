@@ -1304,3 +1304,101 @@ data: {"error": {"message": "<текст>", "type": "<тип>", "code": <int|nul
 > Прямой вызов `state.save_config()` пишет в **реальный** `routing.json` проекта —
 > так уже были потеряны модели и промпты ролей. После любой ручной проверки —
 > `git --no-optional-locks status --short` должен показывать чистый `routing.json`.
+
+---
+
+# 💰 Спринт 6 — «Деньги» (контракт)
+
+## D1. Семантика пустой цепочки
+
+`role_fallbacks[role]`:
+
+| Значение | Результат |
+|---|---|
+| непустая строка | `[value]` |
+| непустой список | отфильтрованный + дедуп, порядок сохранён |
+| `[]` или `""` | `[]` — **без fallback** (не авто-правило) |
+| ключ отсутствует | `config.yaml: fallback_model` → авто-правило → `[]` |
+
+## D8. Failover для pinned-моделей
+
+Флаг `routing.json: cross_provider_fallback_for_explicit` (default `false`).
+При `role == ""` (клиент прислал `provider::model`):
+
+- `false` → `_build_fallback_chain` = `[spec]` (как раньше);
+- `true` → `[spec] + [p::model_id для p ≠ primary, если model_id есть в каталоге p]`.
+
+Модель та же — меняется только провайдер и ключ (чистый provider-failover).
+
+## Валюта
+
+| Метод | Путь | Поведение |
+|---|---|---|
+| `GET` | `/currency` | `{base, usd_rate, source, updated_at}` |
+| `PUT` | `/currency` | `{usd_rate}` > 0; пишет `cfg` + `state.stats`, persist в `config.yaml` |
+| `POST` | `/currency/refresh` | ЦБ `https://www.cbr-xml-daily.ru/daily_json.js`, timeout 5 с; `502` при ошибке, курс не меняется |
+
+Единый источник: `log_usage` читает `cfg["currency"]["usd_rate"]` (живой конфиг),
+а не снимок `state.stats`.
+
+## Бюджеты
+
+`config.yaml` (top-level — НЕ внутри `providers.*`, т.к. `POST /providers`
+перезаписывает словарь провайдера):
+
+```yaml
+budgets:
+  enabled: false
+  period: monthly        # daily | monthly | total
+  action: warn           # warn | block
+  providers:
+    routerai: 1000       # лимит в базовой валюте
+```
+
+Расход — `usage.json` (генерируется, в `.gitignore`):
+`{period, base_currency, providers: {name: {cost, requests, input, output}}, total_cost}`.
+
+- Загрузка при старте; при смене периода — сброс.
+- `by_provider` восстанавливается из `usage.json` — бюджет переживает рестарт.
+- Запись дебаунсится (≤ 1 раза / 5 с) + при shutdown.
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| `GET` | `/budgets` | `{enabled, period, action, base_currency, providers: {name: {limit, spent, remaining, percent, exceeded}}}` |
+| `PUT` | `/budgets` | частичное обновление; `providers: {name: null}` удаляет лимит |
+
+Enforcement — `_budget_block_reason(prov)`: только при `enabled` и `action == "block"`.
+Провайдер пропускается в цепочке; если он последний — `402`. Счётчик — `stats.budget_blocks`.
+
+## Статистика (дополнения)
+
+| Поле | Значение |
+|---|---|
+| `by_provider` | расход по провайдеру в базовой валюте |
+| `budget_blocks` | число отклонённых запросов из-за бюджета |
+| `by_model[..].cost_base` | стоимость модели в базовой валюте |
+
+## `GET /roles/{name}/chain`
+
+```json
+{"role": "coordinator", "chain": [
+  {"spec": "routerai::m", "provider": "routerai", "model_id": "m",
+   "input_price_1m": 10.0, "output_price_1m": 20.0,
+   "currency": "RUB", "supports_images": true}
+]}
+```
+
+## `POST /config` — warnings (расширение)
+
+Помимо «модель не найдена в каталоге»: дубль primary, провайдер выключен,
+нет ключа у провайдера, модель без vision для `worker_img`. Проверки не блокируют
+запрос — только `warnings` в ответе.
+
+## Матрица write scope спринта 6
+
+| Агент | Write scope | Задачи |
+|---|---|---|
+| `api` | `router.py` | D1, D8, `/roles/{name}/chain`, `/currency*`, `/budgets`, `by_provider`, `usage.json`, enforcement |
+| `frontend` | `admin.html` | редактор цепочек (⚙️ Agents), вкладка 💰 Money (курс + бюджеты) |
+| `devops` | `routing.json`, `config.yaml`, `.gitignore` | цепочки, флаг D8, дефолты `budgets`/`currency.auto_update`, `usage.json` |
+| `tests` | `tests/phase7/` | 27 тестов |

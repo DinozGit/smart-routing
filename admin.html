@@ -641,6 +641,55 @@
             <div class="tab" data-tab="models" onclick="switchTab('models')">
                 📦 Models
             </div>
+            <div class="tab" data-tab="money" onclick="switchTab('money')">
+                💰 Money
+            </div>
+        </div>
+
+        <!-- TAB: Money -->
+        <div id="tab-money" class="tab-content">
+            <div class="config-card">
+                <div class="config-title">💱 Currency rate</div>
+                <div class="config-row">
+                    <label>Base:</label>
+                    <span class="readonly-val" id="money-base">—</span>
+                </div>
+                <div class="config-row">
+                    <label>USD rate (₽ за $1):</label>
+                    <input type="number" id="money-usd-rate" min="0.0001" step="0.01" style="min-width:140px" />
+                    <button class="btn btn-primary" onclick="saveCurrencyRate()">Save</button>
+                </div>
+                <div class="config-row">
+                    <button class="btn btn-success" onclick="refreshCurrencyRate()">🔄 Update from CBR</button>
+                    <span class="tuning-hint" id="money-currency-status"></span>
+                </div>
+            </div>
+
+            <div class="config-card">
+                <div class="config-title">💰 Provider budgets</div>
+                <div class="config-row">
+                    <label class="toggle-wrap">
+                        <input type="checkbox" id="money-budgets-enabled" />
+                        <span style="font-size:13px;color:#8b949e">Budgets enabled</span>
+                    </label>
+                </div>
+                <div class="config-row">
+                    <label>Period:</label>
+                    <select id="money-budgets-period">
+                        <option value="daily">daily</option>
+                        <option value="monthly">monthly</option>
+                        <option value="total">total</option>
+                    </select>
+                    <label>Action:</label>
+                    <select id="money-budgets-action">
+                        <option value="warn">warn</option>
+                        <option value="block">block</option>
+                    </select>
+                </div>
+                <div id="money-budgets-table"></div>
+                <button class="btn btn-success" onclick="saveBudgets()">💾 Save budgets</button>
+                <span class="tuning-hint" id="money-budgets-status"></span>
+            </div>
         </div>
 
         <!-- TAB: Logs -->
@@ -695,23 +744,38 @@
                 <div class="config-row">
                     <label>🧠 Coordinator:</label>
                     <select id="model-coordinator"></select>
-                    <span style="font-size: 12px; color: #8b949e"
-                        >fallback: <b id="fallback-coordinator"></b
-                    ></span>
+                </div>
+                <div class="fallback-chain">
+                    <div class="fallback-title">Fallback chain:</div>
+                    <ul id="fallback-list-coordinator" class="fallback-list"></ul>
+                    <div class="fallback-actions">
+                        <button type="button" class="btn-ghost" onclick="addFallback('coordinator')">+ Add fallback</button>
+                        <button type="button" class="btn-ghost" onclick="clearFallbackChain('coordinator')">Clear chain</button>
+                    </div>
                 </div>
                 <div class="config-row">
                     <label>⚡ Worker (default):</label>
                     <select id="model-default-worker"></select>
-                    <span style="font-size: 12px; color: #8b949e"
-                        >fallback: <b id="fallback-worker-default"></b
-                    ></span>
+                </div>
+                <div class="fallback-chain">
+                    <div class="fallback-title">Fallback chain:</div>
+                    <ul id="fallback-list-worker_default" class="fallback-list"></ul>
+                    <div class="fallback-actions">
+                        <button type="button" class="btn-ghost" onclick="addFallback('worker_default')">+ Add fallback</button>
+                        <button type="button" class="btn-ghost" onclick="clearFallbackChain('worker_default')">Clear chain</button>
+                    </div>
                 </div>
                 <div class="config-row">
                     <label>🖼️ Worker Img:</label>
                     <select id="model-worker-img"></select>
-                    <span style="font-size: 12px; color: #8b949e"
-                        >fallback: <b id="fallback-worker-img"></b
-                    ></span>
+                </div>
+                <div class="fallback-chain">
+                    <div class="fallback-title">Fallback chain:</div>
+                    <ul id="fallback-list-worker_img" class="fallback-list"></ul>
+                    <div class="fallback-actions">
+                        <button type="button" class="btn-ghost" onclick="addFallback('worker_img')">+ Add fallback</button>
+                        <button type="button" class="btn-ghost" onclick="clearFallbackChain('worker_img')">Clear chain</button>
+                    </div>
                 </div>
                 <div class="config-row" style="flex-wrap: wrap; gap: 4px">
                     <span style="font-size: 11px; color: #8b949e"
@@ -1341,6 +1405,259 @@ Loading...</pre>
                 }
                 if (name === "models") loadModelsList();
                 if (name === "tuning") loadTuning();
+                if (name === "money") loadMoney();
+            }
+
+            // ========== Fallback chains (role_fallbacks) ==========
+            let fallbackState = {
+                coordinator: [],
+                worker_default: [],
+                worker_img: [],
+            };
+
+            function chainOptionsHtml(selectedSpec) {
+                let html = '';
+                const names = Object.keys(modelsByProvider).sort();
+                names.forEach(function (name) {
+                    if (providersInfo[name] && providersInfo[name].enabled === false)
+                        return;
+                    const models = (modelsByProvider[name] || []).slice();
+                    models.sort(function (a, b) {
+                        return String(a.id || '').localeCompare(String(b.id || ''));
+                    });
+                    if (!models.length) return;
+                    let opts = '';
+                    models.forEach(function (m) {
+                        const spec = name + MODEL_SEPARATOR + m.id;
+                        const sel = spec === selectedSpec ? ' selected' : '';
+                        const price = formatPriceCompact(m);
+                        const cur = m.currency && m.currency !== 'NONE' ? m.currency : '';
+                        const vision = m.supports_images ? ' 🖼' : '';
+                        opts +=
+                            '<option value="' + escapeHtml(spec) + '"' + sel + '>' +
+                            escapeHtml(m.id) + ' — ' + escapeHtml(price) + ' ' +
+                            escapeHtml(cur) + vision + '</option>';
+                    });
+                    html +=
+                        '<optgroup label="' + escapeHtml(providerDisplayName(name)) + '">' +
+                        opts + '</optgroup>';
+                });
+                return html;
+            }
+
+            function renderFallbackChain(role) {
+                const ul = document.getElementById('fallback-list-' + role);
+                if (!ul) return;
+                const items = fallbackState[role] || [];
+                ul.innerHTML = '';
+                ul.style.cssText = 'list-style:none;padding:0;margin:0 0 6px';
+                if (!items.length) {
+                    const li = document.createElement('li');
+                    li.style.cssText = 'font-size:12px;color:#8b949e';
+                    li.textContent =
+                        '(нет fallback — при сбое запрос не переключается)';
+                    ul.appendChild(li);
+                    return;
+                }
+                items.forEach(function (spec, idx) {
+                    const li = document.createElement('li');
+                    li.style.cssText =
+                        'display:flex;gap:6px;align-items:center;margin-bottom:4px';
+                    const sel = document.createElement('select');
+                    sel.style.flex = '1';
+                    sel.innerHTML = chainOptionsHtml(spec);
+                    sel.value = spec;
+                    sel.addEventListener('change', function () {
+                        fallbackState[role][idx] = sel.value;
+                    });
+                    const up = document.createElement('button');
+                    up.type = 'button'; up.className = 'btn-ghost'; up.textContent = '↑';
+                    up.disabled = idx === 0;
+                    up.addEventListener('click', function () { moveFallback(role, idx, -1); });
+                    const down = document.createElement('button');
+                    down.type = 'button'; down.className = 'btn-ghost'; down.textContent = '↓';
+                    down.disabled = idx === items.length - 1;
+                    down.addEventListener('click', function () { moveFallback(role, idx, 1); });
+                    const del = document.createElement('button');
+                    del.type = 'button'; del.className = 'btn-ghost'; del.textContent = '×';
+                    del.addEventListener('click', function () { removeFallback(role, idx); });
+                    li.appendChild(sel);
+                    li.appendChild(up);
+                    li.appendChild(down);
+                    li.appendChild(del);
+                    ul.appendChild(li);
+                });
+            }
+
+            function addFallback(role) {
+                if (!fallbackState[role]) fallbackState[role] = [];
+                const existing = new Set(fallbackState[role]);
+                let pick = '';
+                const names = Object.keys(modelsByProvider).sort();
+                for (let i = 0; i < names.length && !pick; i++) {
+                    const name = names[i];
+                    if (providersInfo[name] && providersInfo[name].enabled === false)
+                        continue;
+                    const models = modelsByProvider[name] || [];
+                    for (let j = 0; j < models.length; j++) {
+                        const spec = name + MODEL_SEPARATOR + models[j].id;
+                        if (!existing.has(spec)) { pick = spec; break; }
+                    }
+                }
+                fallbackState[role].push(pick);
+                renderFallbackChain(role);
+            }
+
+            function moveFallback(role, idx, dir) {
+                const arr = fallbackState[role] || [];
+                const j = idx + dir;
+                if (j < 0 || j >= arr.length) return;
+                const tmp = arr[idx];
+                arr[idx] = arr[j];
+                arr[j] = tmp;
+                renderFallbackChain(role);
+            }
+
+            function removeFallback(role, idx) {
+                (fallbackState[role] || []).splice(idx, 1);
+                renderFallbackChain(role);
+            }
+
+            function clearFallbackChain(role) {
+                fallbackState[role] = [];
+                renderFallbackChain(role);
+            }
+
+            function populateFallbackList(role, specs) {
+                fallbackState[role] = Array.isArray(specs) ? specs.slice() : [];
+                renderFallbackChain(role);
+            }
+
+            function collectFallbackChain(role) {
+                return (fallbackState[role] || [])
+                    .filter(function (s) { return !!s; })
+                    .map(function (s) { return toCompositeSpec(s); });
+            }
+
+            // ========== Money (currency + budgets) ==========
+            async function loadMoney() {
+                try {
+                    const cur = await fetch('/currency').then(function (r) {
+                        return r.json();
+                    });
+                    document.getElementById('money-base').textContent = cur.base || 'RUB';
+                    document.getElementById('money-usd-rate').value = cur.usd_rate;
+                } catch (e) {}
+                try {
+                    const bud = await fetch('/budgets').then(function (r) {
+                        return r.json();
+                    });
+                    renderBudgets(bud);
+                } catch (e) {}
+            }
+
+            function renderBudgets(bud) {
+                document.getElementById('money-budgets-enabled').checked = !!bud.enabled;
+                document.getElementById('money-budgets-period').value = bud.period || 'monthly';
+                document.getElementById('money-budgets-action').value = bud.action || 'warn';
+                const box = document.getElementById('money-budgets-table');
+                const limits = bud.providers || {};
+                const names = Array.from(
+                    new Set(Object.keys(providersInfo).concat(Object.keys(limits))),
+                ).sort();
+                if (!names.length) {
+                    box.innerHTML =
+                        '<div style="font-size:12px;color:#8b949e">Провайдеров нет</div>';
+                    return;
+                }
+                let html =
+                    '<table class="agent-table"><thead><tr>' +
+                    '<th>Provider</th><th>Limit (' +
+                    escapeHtml(bud.base_currency || 'RUB') +
+                    ')</th><th>Spent</th><th>Used</th></tr></thead><tbody>';
+                names.forEach(function (name) {
+                    const p = limits[name] || null;
+                    const limitVal =
+                        p && p.limit != null ? Number(p.limit).toFixed(2) : '';
+                    const spent = p ? Number(p.spent || 0).toFixed(2) : '0.00';
+                    const pct = p
+                        ? Math.min(100, Number(p.percent || 0)).toFixed(1)
+                        : '0.0';
+                    const color = p && p.exceeded ? '#f85149' : '#3fb950';
+                    html +=
+                        '<tr><td>' + escapeHtml(providerDisplayName(name)) + '</td>' +
+                        '<td><input type="number" data-budget-provider="' +
+                        escapeHtml(name) + '" value="' + limitVal +
+                        '" min="0" step="1" placeholder="—" style="width:120px" /></td>' +
+                        '<td>' + spent + '</td>' +
+                        '<td style="color:' + color + '">' + pct + '%</td></tr>';
+                });
+                html += '</tbody></table>';
+                box.innerHTML = html;
+            }
+
+            async function saveBudgets() {
+                const st = document.getElementById('money-budgets-status');
+                const providers = {};
+                document
+                    .querySelectorAll(
+                        '#money-budgets-table input[data-budget-provider]',
+                    )
+                    .forEach(function (inp) {
+                        const v = String(inp.value).trim();
+                        providers[inp.dataset.budgetProvider] =
+                            v === '' ? null : Number(v);
+                    });
+                const body = {
+                    enabled: document.getElementById('money-budgets-enabled').checked,
+                    period: document.getElementById('money-budgets-period').value,
+                    action: document.getElementById('money-budgets-action').value,
+                    providers: providers,
+                };
+                try {
+                    const resp = await fetch('/budgets', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body),
+                    });
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    renderBudgets(await resp.json());
+                    st.textContent = '✅ Saved';
+                } catch (e) {
+                    st.textContent = '❌ ' + e.message;
+                }
+            }
+
+            async function saveCurrencyRate() {
+                const st = document.getElementById('money-currency-status');
+                const rate = Number(document.getElementById('money-usd-rate').value);
+                try {
+                    const resp = await fetch('/currency', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ usd_rate: rate }),
+                    });
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    const d = await resp.json();
+                    document.getElementById('money-usd-rate').value = d.usd_rate;
+                    st.textContent = '✅ ' + d.usd_rate;
+                } catch (e) {
+                    st.textContent = '❌ ' + e.message;
+                }
+            }
+
+            async function refreshCurrencyRate() {
+                const st = document.getElementById('money-currency-status');
+                st.textContent = '⏳ fetching…';
+                try {
+                    const resp = await fetch('/currency/refresh', { method: 'POST' });
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    const d = await resp.json();
+                    document.getElementById('money-usd-rate').value = d.usd_rate;
+                    st.textContent = '✅ CBR: ' + d.usd_rate;
+                } catch (e) {
+                    st.textContent = '❌ ' + e.message;
+                }
             }
 
             // ========== Config API ==========
@@ -1356,23 +1673,14 @@ Loading...</pre>
                     const resp = await fetch("/roles");
                     const data = await resp.json();
                     rolesConfig = data.roles || {};
-                    // Показываем fallback-модели: составной ключ как есть
-                    // ("provider::model_id") — тот же стиль, что в опциях
-                    // селектов, без отрезания вендорных namespace'ов.
-                    const fbCoord =
-                        rolesConfig["coordinator"]?.fallback_model || "—";
-                    const fbWorker =
-                        rolesConfig["worker_default"]?.fallback_model || "—";
-                    const fbImg =
-                        rolesConfig["worker_img"]?.fallback_model || "—";
-                    document.getElementById(
-                        "fallback-coordinator",
-                    ).textContent = fbCoord;
-                    document.getElementById(
-                        "fallback-worker-default",
-                    ).textContent = fbWorker;
-                    document.getElementById("fallback-worker-img").textContent =
-                        fbImg;
+                    ["coordinator", "worker_default", "worker_img"].forEach(
+                        function (role) {
+                            populateFallbackList(
+                                role,
+                                (rolesConfig[role] && rolesConfig[role].fallback_models) || [],
+                            );
+                        },
+                    );
                     // Worker Img select — по умолчанию из роли
                     setSelectValue(
                         "model-worker-img",
@@ -1594,12 +1902,20 @@ Loading...</pre>
                         mapping[sel.dataset.agent] = toCompositeSpec(sel.value);
                     });
 
+                const roleFallbacks = {};
+                ["coordinator", "worker_default", "worker_img"].forEach(
+                    function (role) {
+                        roleFallbacks[role] = collectFallbackChain(role);
+                    },
+                );
+
                 const newConfig = {
                     role_models: roleModels,
                     agent_to_worker_mapping: mapping,
                     enable_auto_routing: document.getElementById(
                         "toggle-auto-routing",
                     ).checked,
+                    role_fallbacks: roleFallbacks,
                 };
 
                 try {
@@ -1612,7 +1928,10 @@ Loading...</pre>
                     const result = await resp.json();
                     currentConfig = result.config;
                     saveStatus.className = "save-status ok";
-                    saveStatus.textContent = "✅ Configuration saved!";
+                    const warns = result.warnings || [];
+                    saveStatus.textContent = warns.length
+                        ? "⚠️ Saved with warnings: " + warns.join("; ")
+                        : "✅ Configuration saved!";
                     displayCurrentConfig();
                 } catch (e) {
                     saveStatus.className = "save-status err";

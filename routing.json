@@ -18,10 +18,20 @@
   "default_worker": "routerai::qwen/qwen3.8-27b",
   "enable_auto_routing": true,
   "role_fallbacks": {
-    "coordinator": "routerai::deepseek/deepseek-v4.1-flash",
-    "worker_default": "routerai::deepseek/deepseek-v4-flash",
-    "worker_img": "routerai::qwen/qwen3.8-27b"
+    "coordinator": [
+      "openrouter::deepseek/deepseek-v4.1-flash-1017",
+      "routerai::deepseek/deepseek-v4-flash"
+    ],
+    "worker_default": [
+      "openrouter::deepseek/deepseek-v4.1-flash-1017",
+      "routerai::deepseek/deepseek-v4-flash"
+    ],
+    "worker_img": [
+      "openrouter::minimax/minimax-m3.1-flash",
+      "routerai::qwen/qwen3.7-flash"
+    ]
   },
+  "cross_provider_fallback_for_explicit": false,
   "role_tuning": {
     "coordinator": {
       "temperature": 0.7,

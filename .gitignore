@@ -31,5 +31,6 @@ desktop.ini
 
 # Local runtime state (generated, not source)
 models_cache.json
+usage.json
 *.broken
 *.tmp
