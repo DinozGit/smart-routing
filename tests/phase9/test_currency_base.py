@@ -226,14 +226,25 @@ class TestPutCurrencyBase:
         assert cfg["budgets"]["providers"]["routerai"] == pytest.approx(900.0, abs=0.01)
         assert cfg["budgets"]["providers"]["openrouter"] == pytest.approx(180.0, abs=0.01)
 
-    async def test_conversion_rounds_to_two_decimals(self, client):
+    async def test_conversion_keeps_precision(self, client):
         cfg["currency"] = {"base": "RUB", "usd_rate": 90.0}
         cfg["budgets"]["providers"] = {"routerai": 1000.0}
 
         await client.put("/currency", json={"base": "USD"})
 
-        # 1000 / 90 = 11.111… → 11.11 (округление до 2 знаков).
-        assert cfg["budgets"]["providers"]["routerai"] == pytest.approx(11.11)
+        # 1000 / 90 = 11.111111… → 11.111111 (6 знаков, а не 2).
+        assert cfg["budgets"]["providers"]["routerai"] == pytest.approx(11.111111)
+
+    async def test_budget_roundtrip_is_lossless(self, client):
+        cfg["currency"] = {"base": "RUB", "usd_rate": 83.0415}
+        cfg["budgets"]["providers"] = {"routerai": 300.0}
+
+        await client.put("/currency", json={"base": "USD"})
+        await client.put("/currency", json={"base": "RUB"})
+
+        # Регресс: при округлении до 2 знаков round-trip терял 0.22 ₽
+        # (300 → 3.61 → 299.78). С 6 знаками лимит возвращается к 300.
+        assert cfg["budgets"]["providers"]["routerai"] == pytest.approx(300.0, abs=1e-3)
 
     async def test_rejects_unknown_base(self, client):
         resp = await client.put("/currency", json={"base": "EUR"})

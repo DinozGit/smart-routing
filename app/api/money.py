@@ -123,10 +123,12 @@ async def put_currency(request: Request):
             if limit is None:
                 continue
             limit_f = float(limit)
+            # 6 знаков, а не 2: иначе round-trip RUB→USD→RUB теряет деньги
+            # (300 ₽ → 3.61 $ → 299.78 ₽).
             if new_base == "USD":  # RUB → USD
-                providers[p_name] = round(limit_f / usd_rate, 2)
+                providers[p_name] = round(limit_f / usd_rate, 6)
             else:  # USD → RUB
-                providers[p_name] = round(limit_f * usd_rate, 2)
+                providers[p_name] = round(limit_f * usd_rate, 6)
             budgets_converted = True
         currency_cfg["base"] = new_base
         state.stats["currency"] = new_base

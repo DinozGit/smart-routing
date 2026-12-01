@@ -58,12 +58,18 @@ def _find_block_end(lines: list[str], start: int) -> int:
 
 
 def _render_block(key: str, value: dict) -> list[str]:
-    """Рендерит блок ``key`` через yaml.dump с отступом 2, без хвостового \\n."""
+    """
+    Рендерит блок ``key`` через yaml.dump с отступом 2, без хвостового \\n.
+
+    ``sort_keys=False`` — порядок ключей берётся из самого dict (порядок
+    загрузки из файла + добавления в админке), чтобы сохранение не
+    пересортировывало ``providers:`` и не создавало шум в диффе.
+    """
     dumped = yaml.dump(
         {key: value},
         default_flow_style=False,
         allow_unicode=True,
-        sort_keys=True,
+        sort_keys=False,
         indent=2,
     )
     return dumped.rstrip("\n").split("\n")
