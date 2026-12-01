@@ -76,6 +76,21 @@ def _shim_model() -> str:
     return get_role_default_model("coordinator") or ""
 
 
+def _resolve_internal_model(requested: str) -> str:
+    """
+    Модель для внутреннего прокси по запрошенной клиентом.
+
+    Составной id (`provider::model_id`, как в `/v1/models`) передаём как есть —
+    выбор в пикере клиента должен работать. Иначе (Claude Code присылает
+    `claude-*`) — `claude_shim.model`, затем роль coordinator. По каталогу не
+    валидируем: неизвестный id пусть вернёт ошибку провайдера, а не тихую
+    подмену модели.
+    """
+    if requested and "::" in requested:
+        return requested
+    return _shim_model()
+
+
 def _map_finish_reason(reason) -> str:
     return _FINISH_REASON_MAP.get(reason, "end_turn")
 
@@ -350,8 +365,9 @@ def _to_openai_body(body: dict) -> dict:
                 {"role": role, "content": _blocks_to_text(content, field=field)}
             )
 
+    requested_model = body.get("model") or ""
     openai_body: dict = {
-        "model": _shim_model(),
+        "model": _resolve_internal_model(requested_model),
         "messages": openai_messages,
         "max_tokens": body["max_tokens"],
         "stream": bool(body.get("stream")),
