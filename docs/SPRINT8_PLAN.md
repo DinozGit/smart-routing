@@ -196,6 +196,6 @@ DoD: Ctrl+C завершает процесс ≤ ~10 с; импорт без `r
 | 0 — B7, B8 | ✅ | `timeout_graceful_shutdown=10`, ограниченный `aclose`, дефолты ролей из `config.yaml`; 6 тестов в `tests/phase9/` |
 | 0.5 — B6 | ✅ | `app/config_io.py`: точечная правка `providers`/`budgets`/`currency`, комментарии и CRLF сохраняются; 14 тестов |
 | 1 — B3 | ✅ | display-only: нативные корзины `by_currency`, лимиты бюджетов конвертируются при смене базы, UI-селект RUB/USD; 14 тестов |
-| 2 — B5 | ⏳ | 2a ✅: `POST /v1/messages` (текст + SSE-стриминг), `count_tokens`, маппинг модели; 22 теста. 2b ⏳: `tool_use`/`tool_result` |
+| 2 — B5 | ✅ | 2a: `POST /v1/messages` (текст + SSE), `count_tokens`, маппинг модели. 2b: `tools` ↔ `tool_use`/`tool_calls`, включая `input_json_delta` в стриме. Проверено на реальном провайдере: полный цикл tool_use → tool_result → ответ, non-stream и stream. 40 тестов |
 
-Текущий прогон: **394 passed**.
+Текущий прогон: **412 passed**.
