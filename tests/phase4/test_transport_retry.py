@@ -219,13 +219,13 @@ class TestGetProviderClient:
 
         assert client is not router.http_client
 
-    def test_invalidate_clients(self, save_providers):
+    async def test_invalidate_clients(self, save_providers):
         """invalidate_provider_clients сбрасывает кэш для провайдера."""
         router.state.providers["test_provider"] = {"verify_ssl": False}
 
         with patch("ssl.create_default_context", return_value=MagicMock()):
             client1 = router.get_provider_client("test_provider")
-            router.invalidate_provider_clients("test_provider")
+            await router.invalidate_provider_clients("test_provider")
             client2 = router.get_provider_client("test_provider")
 
         assert client1 is not client2

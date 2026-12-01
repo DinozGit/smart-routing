@@ -1470,14 +1470,14 @@ def get_provider_client(provider_name: str) -> httpx.AsyncClient:
     return client
 
 
-def invalidate_provider_clients(provider_name: str):
+async def invalidate_provider_clients(provider_name: str):
     """Сбрасывает кэш SSL-клиентов провайдера (после смены настроек SSL)."""
     stale = [k for k in _provider_clients if k.startswith(f"{provider_name}|")]
     for key in stale:
         client = _provider_clients.pop(key)
         try:
-            # close() — синхронный сброс пула; lifespan закроет клиент при остановке
-            client.close()
+            # aclose() — асинхронный сброс пула; lifespan закроет клиент при остановке
+            await client.aclose()
         except Exception:
             pass
     if stale:
@@ -1512,7 +1512,7 @@ async def post_with_retry(
                 f"{type(e).__name__}: {e} → {url} {label}"
             )
             await asyncio.sleep(delay)
-    raise last_exc  # pragma: no cover — недостижимо
+    raise last_exc or RuntimeError("post_with_retry: retry loop exhausted")  # pragma: no cover — недостижимо
 
 
 @app.get("/", include_in_schema=False)
@@ -2073,7 +2073,7 @@ async def add_provider(request: Request):
     state.providers[name] = provider
 
     # SSL-настройки могли измениться — сбрасываем кэш клиентов этого провайдера
-    invalidate_provider_clients(name)
+    await invalidate_provider_clients(name)
 
     # Если default — снимаем default с остальных
     if data.get("default", False):
@@ -2153,7 +2153,7 @@ async def delete_provider(name: str):
         next_default = candidates[0]
 
     del state.providers[name]
-    invalidate_provider_clients(name)
+    await invalidate_provider_clients(name)
 
     # Если удалили активного — назначаем первого ВКЛЮЧЁННОГО
     if next_default is not None:
