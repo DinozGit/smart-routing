@@ -902,6 +902,9 @@ class SkillEngine:
 | **B7** | `RouterState._init_default_config` вызывает `get_role_default_model`, который читает глобальный `state` — а он ещё не создан. На холодном старте без `routing.json` (или с битым) это `NameError` и падение импорта | 🟠 P2 | `app/state.py` | **✅ Исправлено в спринте 8 (волна 0)**: дефолты берутся из `get_role_config(...)` (`app/config.py`). Тест: subprocess в tmp-каталоге без `routing.json` → импорт успешен, файл создан |
 | **B8** | `Ctrl+C` зависает на `shutting down`: uvicorn запущен без `timeout_graceful_shutdown`, а `lifespan` делает неограниченные `aclose()` | 🟠 P2 | `app/main.py` | **✅ Исправлено в спринте 8 (волна 0)**: `timeout_graceful_shutdown=10` в `uvicorn.run`/`Config` + `asyncio.wait_for(..., timeout=5)` вокруг `aclose` с `logger.warning`. Тесты в `tests/phase9/` |
 
-| **B9** | `claude_shim.role_map` — сопоставление тиров Claude Code (`opus`/`sonnet`/`haiku`) ролям роутера, чтобы админка управляла кодинг-клиентом | 🟢 P3 | `app/api/anthropic.py`, `app/api/chat.py` | Сейчас явный составной id отключает роли (`role=""`), поэтому `role_fallbacks` и Fine Tuning на Claude Code не действуют. ~20 строк кода + тесты. Отложено по бюджету спринта |
+| **B9** | `claude_shim.role_map` — сопоставление тиров Claude Code (`opus`/`sonnet`/`haiku`) ролям роутера, чтобы админка управляла кодинг-клиентом | 🟠 P2 | `app/api/anthropic.py`, `app/api/chat.py` | Сейчас явный составной id отключает роли (`role=""`), поэтому `role_fallbacks` и Fine Tuning на Claude Code не действуют. **Волна 0 спринта 9** |
+| **B10** | Каталог содержит модели, которые провайдер листит, но не отдаёт (503 у `routerai::anthropic/claude-opus-4.1`) | 🟢 P3 | `app/api/chat.py`, `app/routing.py` | Пикер Claude Desktop предложил модель, а routerai вернул 503 → 9 ретраев и `All models failed`. Варианты: fallback на другого провайдера / фильтр каталога. **Волна 3 спринта 9** |
+| **B11** | Управление алиасами из админки: выбрать исходную модель из каталога и заменить на выбранную | 🟠 P2 | `app/api/*`, `app/state.py`, `app/static/*` | Хранение в `routing.json` (`claude_aliases`), API `GET/PUT /claude/aliases`, секция в вкладке Models. **Волны 1–2 спринта 9** |
 
-> **B1–B8** — закрыты (спринт 7 и спринт 8). **B9** — кандидат в спринт 9.
+> **B1–B8** — закрыты (спринты 7–8). **B9–B11** — план спринта 9:
+> [`docs/SPRINT9_PLAN.md`](SPRINT9_PLAN.md).
