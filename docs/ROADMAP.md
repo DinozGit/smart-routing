@@ -893,11 +893,13 @@ class SkillEngine:
 
 | # | Задача | Приоритет | Write scope | Заметки |
 |---|--------|-----------|-------------|---------|
-| **B1** | `invalidate_provider_clients` вызывает `client.close()` у `httpx.AsyncClient` — такого метода нет, `AttributeError` глотается `except` → кэш-клиенты **не закрываются** (утечка соединений) | 🔴 P1 | `router.py` | `AsyncClient` закрывается только `aclose()` (async). Функция синхронная → `asyncio.get_running_loop().create_task(client.aclose())` либо сделать async и `await`. Тест: после смены SSL-настроек старый клиент закрыт |
-| **B2** | `post_with_retry` → `raise last_exc`, где `last_exc: Exception \| None` — type-error (ветка недостижима, но код небезопасен) | 🟢 P3 | `router.py` | `raise last_exc or RuntimeError(...)` / `assert last_exc is not None` |
-| **B3** | Переключение базовой валюты **RUR ↔ USD** (`currency.base`): UI-переключатель + пересчёт `total_cost` / `by_currency` / бюджетов | 🟠 P2 | `router.py`, `admin.html`, `config.yaml` | `usd_rate` уже единый; нужен явный выбор базы и пересчёт отображения |
-| **B4** | Разбиение `router.py` / `admin.html` + вынос из корня | 🟠 P2 | см. `docs/SPRINT7_PLAN.md` | Сначала `admin.html`, затем `router.py` через фасад, затем структурный перенос |
+| **B1** | `invalidate_provider_clients` вызывает `client.close()` у `httpx.AsyncClient` — такого метода нет, `AttributeError` глотается `except` → кэш-клиенты **не закрываются** (утечка соединений) | 🔴 P1 | `router.py` | Подтверждено: `hasattr(httpx.AsyncClient, "close") is False`, есть только `aclose()`. Функция синхронная → сделать async и `await`. Тест: после смены SSL-настроек старый клиент закрыт. **В работе: волна 0 спринта 7** |
+| **B2** | `post_with_retry` → `raise last_exc`, где `last_exc: Exception \| None` — type-error (ветка недостижима, но код небезопасен) | 🟢 P3 | `router.py` | **Уже исправлен в коде** (`last_exc: Exception \| None = None`); остался nit `raise last_exc or RuntimeError(...)` — волна 0 спринта 7 |
+| **B3** | Переключение базовой валюты **RUR ↔ USD** (`currency.base`): UI-переключатель + пересчёт `total_cost` / `by_currency` / бюджетов | 🟠 P2 | `router.py`, `admin.html`, `config.yaml` | `usd_rate` уже единый; нужен явный выбор базы и пересчёт отображения. **Перенесено в спринт 8** — после B4, иначе работа идёт по файлам, которые переезжают |
+| **B4** | Разбиение `router.py` / `admin.html` + вынос из корня | 🟠 P2 | см. `docs/SPRINT7_PLAN.md` | Сначала `admin.html`, затем `router.py` через фасад, затем структурный перенос. **Спринт 7** |
 | **B5** | Claude Code (Anthropic Messages API / gateway shim) | 🟢 P3 | новый модуль | Только после B4 |
+| **B6** | `save_config_yaml()` переписывает `config.yaml` через `yaml.dump`: **стираются все комментарии**, ключи пересортировываются, а источником истины становится in-memory `cfg` — ручные правки файла, сделанные после старта процесса, теряются при следующем сохранении | 🟢 P3 | `router.py` | Вызывается из `PUT /currency`, `POST /currency/refresh`, `PUT /budgets` и операций с провайдерами. Запись атомарная, семантика сохраняется — риск не в порче данных, а в потере комментариев и ручных правок. Варианты: (a) признать `config.yaml` machine-managed и держать комментарии в docs; (b) хранить админские override'ы отдельным файлом (без 6-й зависимости); (c) перейти на `ruamel.yaml` — отклонено, ломает инвариант «5 зависимостей» |
 
 > **B1 и B2** — маленькие и независимые; закрываются одним коммитом
-> «hygiene» до старта спринта разбиения.
+> «hygiene» до старта спринта разбиения (волна 0).
+> **B3 → спринт 8**; **B6** — кандидат в спринт 8 или отдельную «полировку».
