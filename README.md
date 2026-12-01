@@ -350,7 +350,56 @@ budgets:
 | `GET` | `/roles/{name}/chain` | Эффективная цепочка fallback роли с ценами/провайдерами |
 | `GET`/`PUT` | `/currency` | Курс валют (ручная установка, persist в `config.yaml`) |
 | `POST` | `/currency/refresh` | Обновить курс с ЦБ РФ (`502` при ошибке, курс не меняется) |
-| `GET`/`PUT` | `/budgets` | Лимиты по провайдерам + расход + процент
+| `GET`/`PUT` | `/budgets` | Лимиты по провайдерам + расход + процент |
+
+---
+
+## Claude Code
+
+Роутер умеет притворяться Anthropic API: `POST /v1/messages` принимает запросы
+в формате Claude Code, транслирует их во внутренний OpenAI-совместимый прокси
+и возвращает ответ обратно в Anthropic-формате (включая SSE-стриминг).
+
+### Настройка
+
+1. В `config.yaml` (опционально) — какая модель реально отвечает:
+
+```yaml
+claude_shim:
+  model: "routerai::deepseek/deepseek-v4.1-flash-1017"
+```
+
+Если секции нет — берётся модель роли `coordinator` из `routing.json`.
+
+2. Переменные окружения для Claude Code:
+
+```bash
+ANTHROPIC_BASE_URL=http://127.0.0.1:8765
+ANTHROPIC_AUTH_TOKEN=local      # любое непустое значение, роутер его не проверяет
+```
+
+`model` из запроса Claude Code возвращается в ответе как есть (эхо), а маршрутизация
+идёт по `claude_shim.model`.
+
+### Проверка без Claude Code
+
+```bash
+curl -s http://127.0.0.1:8765/v1/messages \
+  -H "Content-Type: application/json" \
+  -d '{"model":"claude-sonnet-4-5","max_tokens":64,"messages":[{"role":"user","content":"Привет"}]}'
+
+# стриминг
+curl -sN http://127.0.0.1:8765/v1/messages \
+  -H "Content-Type: application/json" \
+  -d '{"model":"claude-sonnet-4-5","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"Привет"}]}'
+```
+
+### Ограничения текущего шага
+
+- Поддерживается только текстовый контент. Блоки `image` → `400`.
+- `tool_use` / `tool_result` пока не поддерживаются (шаг 2b) — поэтому Claude Code
+  сможет отвечать текстом, но не работать с файлами и командами.
+- `POST /v1/messages/count_tokens` возвращает оценку `ceil(символов / 4)`.
 
 ---
 

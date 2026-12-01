@@ -196,6 +196,6 @@ DoD: Ctrl+C завершает процесс ≤ ~10 с; импорт без `r
 | 0 — B7, B8 | ✅ | `timeout_graceful_shutdown=10`, ограниченный `aclose`, дефолты ролей из `config.yaml`; 6 тестов в `tests/phase9/` |
 | 0.5 — B6 | ✅ | `app/config_io.py`: точечная правка `providers`/`budgets`/`currency`, комментарии и CRLF сохраняются; 14 тестов |
 | 1 — B3 | ✅ | display-only: нативные корзины `by_currency`, лимиты бюджетов конвертируются при смене базы, UI-селект RUB/USD; 14 тестов |
-| 2 — B5 | ⏳ | Anthropic shim: 2a (текст+стриминг), 2b (tools) |
+| 2 — B5 | ⏳ | 2a ✅: `POST /v1/messages` (текст + SSE-стриминг), `count_tokens`, маппинг модели; 22 теста. 2b ⏳: `tool_use`/`tool_result` |
 
-Текущий прогон: **371 passed**.
+Текущий прогон: **394 passed**.
