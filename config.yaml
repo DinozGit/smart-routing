@@ -141,3 +141,13 @@ server:
   admin_port: 8766
   router_port: 8765
   single_port: true
+
+# Anthropic-шим (Claude Code / Claude Desktop).
+# Клиент присылает Anthropic-подобный id, роутер подменяет его на свою модель.
+# Убери алиас, чтобы модель шла в провайдера как есть.
+claude_shim:
+  model: "routerai::deepseek/deepseek-v4.1-flash-1017"
+  aliases:
+    "anthropic/claude-opus-4.1": "routerai::deepseek/deepseek-v4.1-flash-1017"
+    "anthropic/claude-haiku-4.5": "routerai::deepseek/deepseek-v4.1-flash-1017"
+    "anthropic/claude-sonnet-4-5": "routerai::deepseek/deepseek-v4.1-flash-1017"

@@ -105,6 +105,11 @@ def phase10_isolation(tmp_path, monkeypatch):
     orig_shim = copy.deepcopy(router.cfg.get("claude_shim"))
     orig_role_models = copy.deepcopy(router.state.config.get("role_models"))
 
+    # Тесты не должны зависеть от реального config.yaml: снимаем claude_shim
+    # (модель и aliases) до прогона. Тесты, которым нужен шим, задают его
+    # сами; иначе составной id мог бы перехватиться реальным алиасом.
+    router.cfg.pop("claude_shim", None)
+
     yield
 
     router.state.stats.clear()

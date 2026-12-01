@@ -91,6 +91,27 @@ def _resolve_internal_model(requested: str) -> str:
     return _shim_model()
 
 
+def _resolve_alias(requested: str) -> str | None:
+    """
+    Ищет алиас модели в `claude_shim.aliases`.
+
+    Матч сначала точный, затем по «голому» id: `routerai::anthropic/x` и
+    `anthropic/x` попадают на один и тот же ключ алиаса. Возвращает целевой
+    id или None, если алиаса нет.
+    """
+    shim = cfg.get("claude_shim") or {}
+    aliases = shim.get("aliases") if isinstance(shim, dict) else None
+    if not isinstance(aliases, dict) or not requested:
+        return None
+    if requested in aliases:
+        return str(aliases[requested])
+    if "::" in requested:
+        bare = requested.split("::", 1)[1]
+        if bare in aliases:
+            return str(aliases[bare])
+    return None
+
+
 def _map_finish_reason(reason) -> str:
     return _FINISH_REASON_MAP.get(reason, "end_turn")
 
@@ -366,8 +387,13 @@ def _to_openai_body(body: dict) -> dict:
             )
 
     requested_model = body.get("model") or ""
+    internal_model = _resolve_alias(requested_model)
+    if internal_model is not None:
+        logger.info(f"🔀 alias: {requested_model} -> {internal_model}")
+    else:
+        internal_model = _resolve_internal_model(requested_model)
     openai_body: dict = {
-        "model": _resolve_internal_model(requested_model),
+        "model": internal_model,
         "messages": openai_messages,
         "max_tokens": body["max_tokens"],
         "stream": bool(body.get("stream")),
