@@ -83,7 +83,7 @@ providers:
 
 currency:
   base: RUB
-  usd_rate: 82.3692        # 1 USD = 82.3692 ₽ (RUB за 1 USD)
+  usd_rate: 83.0415        # 1 USD = 83.0415 ₽ (RUB за 1 USD)
   auto_update:
     enabled: false
     url: "https://www.cbr-xml-daily.ru/daily_json.js"
