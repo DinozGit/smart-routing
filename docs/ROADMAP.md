@@ -883,3 +883,21 @@ class SkillEngine:
 - Разбиение `router.py` / `admin.html` (п. 7) — отдельный спринт.
 - **Claude Code** (Anthropic Messages API / gateway) — отдельный спринт,
   после разбиения `router.py` / `admin.html`.
+
+---
+
+## 🧩 Бэклог после спринта 6
+
+Явные задачи, вынесенные из спринта «Деньги». Приоритеты: 🔴 P1 — блокирует
+надёжность, 🟠 P2 — продуктовое, 🟢 P3 — полировка.
+
+| # | Задача | Приоритет | Write scope | Заметки |
+|---|--------|-----------|-------------|---------|
+| **B1** | `invalidate_provider_clients` вызывает `client.close()` у `httpx.AsyncClient` — такого метода нет, `AttributeError` глотается `except` → кэш-клиенты **не закрываются** (утечка соединений) | 🔴 P1 | `router.py` | `AsyncClient` закрывается только `aclose()` (async). Функция синхронная → `asyncio.get_running_loop().create_task(client.aclose())` либо сделать async и `await`. Тест: после смены SSL-настроек старый клиент закрыт |
+| **B2** | `post_with_retry` → `raise last_exc`, где `last_exc: Exception \| None` — type-error (ветка недостижима, но код небезопасен) | 🟢 P3 | `router.py` | `raise last_exc or RuntimeError(...)` / `assert last_exc is not None` |
+| **B3** | Переключение базовой валюты **RUR ↔ USD** (`currency.base`): UI-переключатель + пересчёт `total_cost` / `by_currency` / бюджетов | 🟠 P2 | `router.py`, `admin.html`, `config.yaml` | `usd_rate` уже единый; нужен явный выбор базы и пересчёт отображения |
+| **B4** | Разбиение `router.py` / `admin.html` + вынос из корня | 🟠 P2 | см. `docs/SPRINT7_PLAN.md` | Сначала `admin.html`, затем `router.py` через фасад, затем структурный перенос |
+| **B5** | Claude Code (Anthropic Messages API / gateway shim) | 🟢 P3 | новый модуль | Только после B4 |
+
+> **B1 и B2** — маленькие и независимые; закрываются одним коммитом
+> «hygiene» до старта спринта разбиения.
