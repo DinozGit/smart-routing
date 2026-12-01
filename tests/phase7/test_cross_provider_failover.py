@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import router
+from app import proxy
 from helpers import install_catalog, install_providers
 
 
@@ -70,7 +71,7 @@ class TestCrossProviderFailover:
                 },
             )
 
-        monkeypatch.setattr(router, "post_with_retry", fake_post)
+        monkeypatch.setattr(proxy, "post_with_retry", fake_post)
 
         resp = await client.post(
             "/v1/chat/completions",
@@ -94,7 +95,7 @@ class TestCrossProviderFailover:
             r = _resp(url, 400)
             raise httpx.HTTPStatusError("400", request=r.request, response=r)
 
-        monkeypatch.setattr(router, "post_with_retry", fake_post)
+        monkeypatch.setattr(proxy, "post_with_retry", fake_post)
 
         resp = await client.post(
             "/v1/chat/completions",

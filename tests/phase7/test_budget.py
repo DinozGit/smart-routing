@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import router
+from app import proxy
 from helpers import install_catalog, install_providers
 
 
@@ -169,7 +170,7 @@ class TestBudgetEnforcement:
                 request=httpx.Request("POST", url),
             )
 
-        monkeypatch.setattr(router, "post_with_retry", fake_post)
+        monkeypatch.setattr(proxy, "post_with_retry", fake_post)
 
         resp = await client.post(
             "/v1/chat/completions",
