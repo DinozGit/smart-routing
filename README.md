@@ -394,6 +394,41 @@ curl -sN http://127.0.0.1:8765/v1/messages \
   -d '{"model":"claude-sonnet-4-5","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"Привет"}]}'
 ```
 
+### Маппинг моделей через `settings.json`
+
+Claude Code (CLI и Desktop) позволяет переопределить модели по тирам, не трогая
+сервер. Роутер маршрутизирует составные id как есть, поэтому маппинг делается
+целиком на стороне клиента.
+
+`~/.claude/settings.json` (Windows: `C:\Users\<user>\.claude\settings.json`):
+
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8765",
+    "ANTHROPIC_AUTH_TOKEN": "local",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "routerai::anthropic/claude-fable-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "routerai::anthropic/claude-haiku-4.5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "routerai::deepseek/deepseek-v4-flash"
+  }
+}
+```
+
+| Переменная | Когда используется |
+|---|---|
+| `ANTHROPIC_DEFAULT_OPUS_MODEL` | сложные задачи и рассуждения |
+| `ANTHROPIC_DEFAULT_SONNET_MODEL` | повседневный кодинг |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | быстрые и фоновые вызовы (заголовки, суммаризация) |
+
+Правила:
+
+- Значение — **составной id** из `GET /v1/models` (`provider::model_id`).
+- Переменные окружения терминала имеют приоритет над `settings.json`.
+- `claude_shim.model` в `config.yaml` — фолбэк только для «голых» имён
+  (например, если клиент прислал `claude-sonnet-4-5` без `::`).
+- Фоновые вызовы (`HAIKU`) стоит направлять на дешёвую модель — их несколько
+  на каждое сообщение, и они не влияют на качество ответа.
+
 ### Ограничения текущего шага
 
 - Поддерживаются текстовые блоки и **tools**: `tool_use` / `tool_result` транслируются в OpenAI `tools` / `tool_calls`, включая стриминг (`input_json_delta`). Блоки `thinking` / `redacted_thinking` в истории молча пропускаются.
