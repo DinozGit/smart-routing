@@ -18,7 +18,8 @@ import uvicorn
 import yaml
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 
 # ============================================================
 # 🌍 ЗАГРУЗКА .env (API-ключи)
@@ -29,7 +30,9 @@ load_dotenv()
 # 📦 ЗАГРУЗКА КОНФИГУРАЦИИ
 # ============================================================
 CONFIG_FILE = Path(__file__).parent / "config.yaml"
-ADMIN_HTML_FILE = Path(__file__).parent / "admin.html"
+STATIC_DIR = Path(__file__).parent / "app" / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+ADMIN_HTML_FILE = STATIC_DIR / "admin.html"
 
 with open(CONFIG_FILE, "r", encoding="utf-8") as f:
     cfg = yaml.safe_load(f)
@@ -1398,6 +1401,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SmartRouter", lifespan=lifespan)
 
+# Mount static files for admin UI
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
 
 # ============================================================
 # 🔌 ТРАНСПОРТ: таймауты, ретраи, SSL-контексты провайдеров
@@ -1758,15 +1764,12 @@ async def get_logs(level: str = Query(None), limit: int = Query(50)):
     return logs[-limit:]
 
 
-@app.get("/admin", response_class=HTMLResponse)
+@app.get("/admin")
 async def admin_page():
     """Веб-страница админки: логи + управление агентами."""
-    admin_html = (
-        ADMIN_HTML_FILE.read_text(encoding="utf-8")
-        if ADMIN_HTML_FILE.exists()
-        else "<h1>admin.html not found</h1>"
-    )
-    return HTMLResponse(admin_html)
+    if ADMIN_HTML_FILE.exists():
+        return FileResponse(ADMIN_HTML_FILE, media_type="text/html")
+    return HTMLResponse("<h1>admin.html not found</h1>")
 
 
 @app.get("/config")
