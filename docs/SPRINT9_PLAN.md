@@ -3,6 +3,50 @@
 > База: `main` после спринта 8. **429 тестов**, Claude Desktop проверен руками
 > (чат + кодинг с tool-циклом). Документ самодостаточен.
 
+## 0. Старт в новом чате
+
+**Состояние:** `main` @ `fc2da86`, дерево чистое, **429 тестов зелёные**.
+Спринт 8 закрыт и проверен руками в Claude Desktop (чат + кодинг с tool-циклом).
+
+**Что уже работает:**
+
+- OpenAI-протокол: `/v1/chat/completions`, `/v1/models`.
+- Anthropic-протокол: `/v1/messages` (текст, SSE-стриминг, tools), `/v1/messages/count_tokens`.
+- Алиасы: `config.yaml` → `claude_shim.aliases` (Anthropic-id → любая модель).
+- Админка на `/admin`, учёт стоимости, бюджеты, fallback-цепочки ролей.
+
+**Решения спринта 9 (приняты):**
+
+| # | Решение |
+|---|---|
+| D1 | Алиасы хранить в `routing.json` (`claude_aliases`), чтение — с фолбэком на `config.yaml` |
+| D2 | Добавить роль `worker_fast` для тира haiku (сабагенты Claude Code) |
+| D3 | При 5xx/503 на явной модели — кросс-провайдерный fallback |
+
+**Первые шаги (волна 0, B9):**
+
+1. `config.yaml` → `roles.worker_fast` (name, description, default_model, agents: []).
+2. `routing.json` → миграция: добавить `worker_fast` в `role_models`, если ключа нет
+   (иначе роль будет без модели в админке).
+3. `app/api/anthropic.py` → `role_map` + проброс `_role` внутрь.
+4. `app/api/chat.py` → `pop("_role")` до сборки тела и использовать для tuning/fallback.
+5. Тесты: `tests/phase11/` (новый каталог под спринт 9).
+
+**Команды:**
+
+```bash
+venv\Scripts\python.exe -m pytest tests/ -q     # 429 passed, ~2.5 мин
+venv\Scripts\python.exe router.py               # запуск
+```
+
+**Инварианты (полный список — `docs/SPRINT8_PLAN.md` §1):**
+
+- граф импортов только вниз; `app/*` не импортирует `router`;
+- `router.py` — фасад: не присваивать `http_client` в нём;
+- пути — `app.paths.*`, изменяемые глобалы — `app.runtime.*`, в момент вызова;
+- тесты патчат `app.paths` / `app.runtime` / `app.proxy`, а не фасад;
+- `config.yaml` пишется только через `app/config_io.py` (комментарии сохраняются).
+
 ## 1. Исходное состояние
 
 - `app/` — 16 модулей, `router.py` — фасад (76 строк), два клиентских протокола:
@@ -44,8 +88,13 @@ claude_shim:
   role_map:
     opus: coordinator
     sonnet: worker_default
-    haiku: worker_default
+    haiku: worker_fast      # новая роль для сабагентов
 ```
+
+Роль `worker_fast` добавляется в `config.yaml` (`roles.worker_fast`) и
+в `routing.json` (`role_models.worker_fast` + миграция при старте).
+Смысл: у сабагентов Claude Code — отдельная, более дешёвая модель,
+которую можно менять из админки независимо от coordinator.
 
 Порядок резолва модели в шиме:
 
@@ -116,7 +165,8 @@ PUT /claude/aliases
 
 ## 5. DoD спринта 9
 
-- [ ] Claude Code в кодинге использует модель роли coordinator; сабагенты — worker-роль.
+- [ ] Claude Code в кодинге использует модель роли coordinator; сабагенты — `worker_fast`.
+- [ ] Роль `worker_fast` видна в админке (Agents / Fine Tuning) и имеет свою модель.
 - [ ] Цепочка `role_fallbacks` из админки срабатывает в кодинге (проверить на отключённом провайдере).
 - [ ] В админке можно добавить/удалить алиас, изменения переживают рестарт.
 - [ ] Явная модель с 503 не валит запрос целиком (fallback или внятная ошибка).
@@ -135,11 +185,11 @@ PUT /claude/aliases
 
 ## 7. Открытые решения
 
-| # | Вопрос | Варианты | Рекомендация |
+| # | Вопрос | Решение | Статус |
 |---|---|---|---|
-| **D1** | Где хранить алиасы | `routing.json` / `config.yaml` | **routing.json** |
-| **D2** | Роли для тиров | (a) 3 существующие роли; (b) добавить `worker_fast` в `config.yaml` для тира haiku | **(b)**, если нужен отдельный дешёвый тир для сабагентов |
-| **D3** | Поведение при 503 на явной модели | fallback / фильтр / оба | **(a) fallback** |
+| **D1** | Где хранить алиасы | **`routing.json`** (`claude_aliases`), чтение с фолбэком на `config.yaml` | ✅ принято |
+| **D2** | Роли для тиров | **(b)** добавить `worker_fast` в `config.yaml` для тира haiku | ✅ принято |
+| **D3** | Поведение при 503 на явной модели | **(a) fallback** на другого провайдера | ✅ принято |
 
 ## 8. Ручная проверка
 
