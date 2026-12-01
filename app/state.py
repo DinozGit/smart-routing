@@ -18,6 +18,7 @@ import yaml
 # пути (mkdir) → config.yaml → транспорт → state.
 from app import paths
 from app.config import cfg, get_role_config
+from app.config_io import render_config_text
 from app import runtime
 from app.logging_setup import logger
 
@@ -325,7 +326,7 @@ class RouterState:
             logger.error(f"Не удалось сохранить битый конфиг: {e}")
 
     @staticmethod
-    def _atomic_write(path: Path, content: str):
+    def _atomic_write(path: Path, content: str, newline: str | None = None):
         """
         Атомарная запись файла.
 
@@ -333,9 +334,13 @@ class RouterState:
         — на Windows/Linux это атомарно. Без этого прерванная запись (Ctrl+C,
         падение, два процесса сразу) оставляла config.yaml/routing.json битыми,
         и роутер стартовал с дефолтами, молча затирая настройки ролей.
+
+        ``newline`` пробрасывается в ``open()``: ``newline=""`` отключает
+        трансляцию переводов строк, чтобы сохранить стиль исходного файла
+        (config.yaml — LF в репозитории). По умолчанию — прежнее поведение.
         """
         tmp_path = path.with_suffix(path.suffix + ".tmp")
-        with open(tmp_path, "w", encoding="utf-8") as f:
+        with open(tmp_path, "w", encoding="utf-8", newline=newline) as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
@@ -790,17 +795,59 @@ class RouterState:
             )
 
     async def save_config_yaml(self):
-        """Сохраняет config.yaml с обновлёнными провайдерами."""
+        """
+        Сохраняет config.yaml, обновляя только управляемые админкой блоки
+        (providers, budgets, currency) и сохраняя остальной файл как есть.
+        """
         cfg_copy = dict(cfg)  # загруженный при старте
         cfg_copy["providers"] = self.providers
+        budgets = cfg.get("budgets")
+        currency = cfg.get("currency", {})
         async with self.config_lock:
             await asyncio.to_thread(
-                lambda: self._atomic_write(
-                    paths.CONFIG_FILE,
-                    yaml.dump(cfg_copy, default_flow_style=False, allow_unicode=True),
-                )
+                self._write_config_yaml, cfg_copy, budgets, currency
             )
-        logger.info(f"✅ config.yaml обновлён с провайдерами")
+        logger.info("✅ config.yaml обновлён (providers/budgets/currency)")
+
+    @staticmethod
+    def _write_config_yaml(cfg_copy: dict, budgets, currency):
+        """
+        Точечная запись config.yaml: правим только providers/budgets/currency,
+        остальной текст (комментарии, порядок ключей, форматирование) сохраняем.
+
+        Если файла нет или чтение/рендер упали — откат на полный yaml.dump,
+        то есть поведение не хуже прежнего.
+        """
+        path = paths.CONFIG_FILE
+
+        original = None
+        if path.exists():
+            try:
+                with open(path, "r", encoding="utf-8", newline="") as f:
+                    original = f.read()
+            except Exception as e:
+                logger.warning(
+                    f"⚠️ Не удалось прочитать {path.name} для точечного апдейта: {e}"
+                )
+        else:
+            logger.warning(f"⚠️ {path.name} не найден — полный dump конфигурации")
+
+        if original is not None:
+            try:
+                content = render_config_text(
+                    original, cfg_copy["providers"], budgets, currency
+                )
+                RouterState._atomic_write(path, content, newline="")
+                return
+            except Exception as e:
+                logger.warning(
+                    f"⚠️ Точечный апдейт {path.name} не удался, полный dump: {e}"
+                )
+
+        RouterState._atomic_write(
+            path,
+            yaml.dump(cfg_copy, default_flow_style=False, allow_unicode=True),
+        )
 
     @staticmethod
     def _sync_write_config(path: Path, data: dict):
