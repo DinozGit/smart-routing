@@ -13,8 +13,8 @@ Phase 6 — F2 (регресс): инвариант «default_provider всег�
    новым default'ом ПЕРВЫЙ ключ словаря (``next(iter(state.providers))``) —
    он мог быть выключенным → та же поломка.
 
-Файлы проекта не трогаем: ``save_config_yaml()`` пишет по модульной
-константе ``router.CONFIG_FILE`` → подменяем её на tmp-путь.
+Файлы проекта не трогаем: ``save_config_yaml()`` читает
+``app.paths.CONFIG_FILE`` в момент вызова → подменяем её на tmp-путь.
 """
 
 import sys
@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import router
+from app import paths
 
 
 class TestF2DefaultProviderInvariants:
@@ -35,8 +36,8 @@ class TestF2DefaultProviderInvariants:
         POST /providers {default: true, enabled: false} для НЕ-default
         провайдера → 400, state.default_provider не изменился.
         """
-        # config.yaml не трогаем (save_config_yaml пишет по router.CONFIG_FILE)
-        monkeypatch.setattr(router, "CONFIG_FILE", tmp_path / "config.yaml")
+        # config.yaml не трогаем (save_config_yaml пишет по paths.CONFIG_FILE)
+        monkeypatch.setattr(paths, "CONFIG_FILE", tmp_path / "config.yaml")
 
         assert router.state.default_provider == "routerai"
         assert router.state.providers["openrouter"]["default"] is False
@@ -72,7 +73,7 @@ class TestF2DefaultProviderInvariants:
         Удаление default_provider, когда среди остальных есть выключенный:
         новым default'ом становится ВКЛЮЧЁННЫЙ провайдер.
         """
-        monkeypatch.setattr(router, "CONFIG_FILE", tmp_path / "config.yaml")
+        monkeypatch.setattr(paths, "CONFIG_FILE", tmp_path / "config.yaml")
 
         # Порядок ключей в state.providers: routerai, openrouter, ollama.
         # Выключаем openrouter — именно он первым окажется в порядке обхода
@@ -103,7 +104,7 @@ class TestF2DefaultProviderInvariants:
         Удаление последнего включённого провайдера (он же default) → 400,
         состояние не меняется: провайдер на месте, default_provider прежний.
         """
-        monkeypatch.setattr(router, "CONFIG_FILE", tmp_path / "config.yaml")
+        monkeypatch.setattr(paths, "CONFIG_FILE", tmp_path / "config.yaml")
 
         disable_provider("openrouter")
         disable_provider("ollama")

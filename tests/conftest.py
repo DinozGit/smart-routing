@@ -37,10 +37,14 @@ def fresh_http_client():
     Пересоздаёт глобальный httpx.AsyncClient перед каждым тестом.
     Решает проблему 'Event loop is closed' на Windows при совместном
     запуске тестов с моками и без.
-    """
-    import router
 
-    router.http_client = httpx.AsyncClient(timeout=180.0)
+    Патчим именно ``app.runtime``: ``router.http_client`` — это ``__getattr__``
+    фасада (PEP 562), а присваивание ``router.http_client`` создало бы атрибут
+    на фасаде и навсегда перекрыло бы ``__getattr__``, разойдясь с кодом.
+    """
+    from app import runtime
+
+    runtime.http_client = httpx.AsyncClient(timeout=180.0)
     yield
     # Не закрываем — event loop уже может быть закрыт,
     # сборщик мусора разберётся

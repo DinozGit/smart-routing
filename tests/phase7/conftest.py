@@ -2,7 +2,7 @@
 SmartRouter — фикстуры для Phase 7 (Спринт 6 «Деньги»).
 
 Изоляция:
-- ``router.CONFIG_FILE`` → tmp: ``PUT /currency`` и ``PUT /budgets`` пишут
+- ``app.paths.CONFIG_FILE`` → tmp: ``PUT /currency`` и ``PUT /budgets`` пишут
   config.yaml, реальный файл трогать нельзя.
 - ``state.usage_file`` → tmp: ``log_usage`` → ``_save_usage`` не должен
   писать в проектный usage.json.
@@ -21,6 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import router
+from app import paths
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +31,7 @@ def phase7_isolation(tmp_path, monkeypatch):
     tmp_cfg.write_text(
         "currency:\n  base: RUB\n  usd_rate: 90.0\n", encoding="utf-8"
     )
-    monkeypatch.setattr(router, "CONFIG_FILE", tmp_cfg)
+    monkeypatch.setattr(paths, "CONFIG_FILE", tmp_cfg)
 
     # usage.json — в tmp
     monkeypatch.setattr(router.state, "usage_file", tmp_path / "usage.json")

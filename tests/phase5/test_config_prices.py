@@ -24,6 +24,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import router
+from app import paths
 
 
 class TestPricesFromCurrentConfig:
@@ -73,14 +74,21 @@ class TestSyntheticConfig:
     """
     Синтетический config.yaml в изолированном процессе.
 
-    Реальный config.yaml не трогаем: копируем router.py во временную
-    директорию и подкладываем туда свой config.yaml, затем импортируем
-    копию в subprocess и смотрим на построенный PRICES.
+    Реальный config.yaml не трогаем: копируем пакет ``app/`` и ``router.py``
+    во временную директорию, подкладываем туда свой config.yaml, затем
+    импортируем копию в subprocess и смотрим на построенный PRICES.
     """
 
     def _run_router_import(self, tmp_path, models_cfg):
-        """Копирует router.py + синтетический config.yaml и импортирует его."""
-        shutil.copy(Path(router.__file__), tmp_path / "router.py")
+        """Копирует пакет app/ + router.py + синтетический config.yaml и импортирует."""
+        # После сплита router.py — фасад над пакетом app/: без копии app/
+        # временный router.py не импортируется (ModuleNotFoundError).
+        shutil.copytree(
+            paths.PROJECT_ROOT / "app",
+            tmp_path / "app",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        shutil.copy(paths.PROJECT_ROOT / "router.py", tmp_path / "router.py")
 
         synth = copy.deepcopy(router.cfg)
         synth["models"] = models_cfg

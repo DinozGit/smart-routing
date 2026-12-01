@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import re
 import ssl
 import time
-from collections import deque
 from contextlib import asynccontextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
@@ -22,102 +19,33 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 
 # ============================================================
-# 🌍 ЗАГРУЗКА .env (API-ключи)
+# 📦 ПУТИ, ЛОГИРОВАНИЕ, КОНФИГ, ТРАНСПОРТ — в пакете app/
 # ============================================================
-load_dotenv()
-
-# ============================================================
-# 📦 ЗАГРУЗКА КОНФИГУРАЦИИ
-# ============================================================
-CONFIG_FILE = Path(__file__).parent / "config.yaml"
-STATIC_DIR = Path(__file__).parent / "app" / "static"
-STATIC_DIR.mkdir(parents=True, exist_ok=True)
-ADMIN_HTML_FILE = STATIC_DIR / "admin.html"
-
-with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-    cfg = yaml.safe_load(f)
-
-# ============================================================
-# 🔧 ИНИЦИАЛИЗАЦИЯ И НАСТРОЙКА ЛОГИРОВАНИЯ
-# ============================================================
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-    datefmt="%H:%M:%S",
+# Порядок импорта задаёт порядок побочных эффектов:
+# пути (mkdir) → логирование → .env + config.yaml → транспорт.
+from app import paths
+from app.logging_setup import log_buffer, logger
+from app.config import (
+    AGENT_TO_ROLE,
+    BLACKLIST,
+    DEFAULT_MAX_TOKENS,
+    PRICES,
+    ROLES_CFG,
+    cfg,
+    get_role_config,
+    get_role_for_agent,
 )
-logger = logging.getLogger("SmartRouter")
+from app import runtime
 
-# ============================================================
-# 📝 КОЛЬЦЕВОЙ БУФЕР ЛОГОВ (для админки)
-# ============================================================
-MAX_LOG_ENTRIES = 500
-log_buffer = deque(maxlen=MAX_LOG_ENTRIES)
+ADMIN_HTML_FILE = paths.STATIC_DIR / "admin.html"
 
-
-class RingBufferHandler(logging.Handler):
-    """Перехватывает логи в кольцевой буфер in-memory."""
-
-    def emit(self, record: logging.LogRecord):
-        log_entry = {
-            "time": datetime.fromtimestamp(record.created).strftime("%H:%M:%S"),
-            "level": record.levelname,
-            "message": record.getMessage(),
-            "logger": record.name,
-        }
-        log_buffer.append(log_entry)
-
-
-# Подключаем handler к корневому логгеру
-ring_handler = RingBufferHandler(level=logging.INFO)
-logging.getLogger().addHandler(ring_handler)
-
-# ============================================================
-# 🚫 КОНСТАНТЫ ИЗ КОНФИГА
-# ============================================================
-BLACKLIST = set(cfg.get("api_blacklist", []))
-
-# A4: дефолтный max_tokens для роли, когда клиент его не прислал.
-# Итоговый effective = min(cap, DEFAULT_MAX_TOKENS), где cap = 60% контекста.
-DEFAULT_MAX_TOKENS = 16384
-
-# Строим PRICES из config.yaml
-PRICES = {}
-for model_name, model_cfg in cfg.get("models", {}).items():
-    # Запись только с метаданными (без input_price/output_price) пропускаем —
-    # цена будет браться из живого каталога провайдера при Sync.
-    if "input_price" not in model_cfg or "output_price" not in model_cfg:
-        continue
-    PRICES[model_name] = {
-        "input": model_cfg["input_price"],
-        "output": model_cfg["output_price"],
-        "provider": model_cfg.get("provider", "Unknown"),
-        "emoji": model_cfg.get("emoji", "\U0001f916"),
-        "role": model_cfg.get("role", "Worker"),
-        "currency": model_cfg.get("currency", "RUB"),
-    }
-
-# ============================================================
-# 🎭 РОЛИ (Coordinator / Worker / Worker Img)
-# ============================================================
-# Загружаем роли из config.yaml
-ROLES_CFG = cfg.get("roles", {})
-
-# Обратный маппинг: agent_name → role_name
-# Строится из config: для каждой роли берём список её агентов
-AGENT_TO_ROLE: Dict[str, str] = {}
-for role_name, role_cfg in ROLES_CFG.items():
-    for agent in role_cfg.get("agents", []):
-        AGENT_TO_ROLE[agent] = role_name
-
-
-def get_role_for_agent(agent: str) -> str | None:
-    """Возвращает имя роли для агента или None."""
-    return AGENT_TO_ROLE.get(agent)
-
-
-def get_role_config(role_name: str) -> dict:
-    """Возвращает конфиг роли или пустой dict если роли нет."""
-    return ROLES_CFG.get(role_name, {})
+# Транспортные константы — реэкспорт по значению для обратной совместимости
+# (тесты читают router.RETRY_ATTEMPTS и т.п.). Код использует runtime.*.
+RETRY_ATTEMPTS = runtime.RETRY_ATTEMPTS
+RETRY_BACKOFF = runtime.RETRY_BACKOFF
+RETRYABLE_ERRORS = runtime.RETRYABLE_ERRORS
+REQUEST_TIMEOUT = runtime.REQUEST_TIMEOUT
+CONNECT_TIMEOUT = runtime.CONNECT_TIMEOUT
 
 
 def get_role_default_model(role_name: str) -> str | None:
@@ -248,8 +176,8 @@ def _split_config_model_key(key: str) -> tuple[str | None, str]:
 
 class RouterState:
     def __init__(self):
-        self.config_file = Path(__file__).parent / "routing.json"
-        self.models_cache_file = Path(__file__).parent / "models_cache.json"
+        self.config_file = paths.ROUTING_FILE
+        self.models_cache_file = paths.MODELS_CACHE_FILE
         # ЕДИНСТВЕННЫЙ источник runtime-конфига — routing.json
         self.config = {}
         self.stats = {
@@ -272,7 +200,7 @@ class RouterState:
         self.quota = {"last_check": 0, "is_ok": True}
         self.config_lock = asyncio.Lock()  # Защита от конкурентной записи файла
         self.models_lock = asyncio.Lock()  # Защита models_cache.json
-        self.usage_file = Path(__file__).parent / "usage.json"
+        self.usage_file = paths.USAGE_FILE
         self._usage_dirty = False
         self._last_usage_flush = 0.0
         self._load_usage()
@@ -916,7 +844,7 @@ class RouterState:
         async with self.config_lock:
             await asyncio.to_thread(
                 lambda: self._atomic_write(
-                    Path(CONFIG_FILE),
+                    paths.CONFIG_FILE,
                     yaml.dump(cfg_copy, default_flow_style=False, allow_unicode=True),
                 )
             )
@@ -1393,41 +1321,22 @@ async def lifespan(app: FastAPI):
     yield
     # shutdown: закрываем HTTP-клиенты и сохраняем usage
     state._save_usage()
-    await http_client.aclose()
-    for _client in list(_provider_clients.values()):
+    await runtime.http_client.aclose()
+    for _client in list(runtime._provider_clients.values()):
         await _client.aclose()
-    _provider_clients.clear()
+    runtime._provider_clients.clear()
 
 
 app = FastAPI(title="SmartRouter", lifespan=lifespan)
 
 # Mount static files for admin UI
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.mount("/static", StaticFiles(directory=str(paths.STATIC_DIR)), name="static")
 
 
 # ============================================================
 # 🔌 ТРАНСПОРТ: таймауты, ретраи, SSL-контексты провайдеров
 # ============================================================
-# Общий таймаут запроса + отдельный таймаут установления соединения (TLS).
-# Раньше connect-таймаута не было — «висящий» TLS handshake держал слот 180с.
-REQUEST_TIMEOUT = float(os.getenv("ROUTER_REQUEST_TIMEOUT", "180"))
-CONNECT_TIMEOUT = float(os.getenv("ROUTER_CONNECT_TIMEOUT", "20"))
-
-# Повторы при сетевых ошибках (TLS handshake / connect / read timeout).
-# Безопасно: при этих ошибках запрос ещё НЕ дошёл до провайдера.
-RETRY_ATTEMPTS = int(os.getenv("ROUTER_RETRY_ATTEMPTS", "3"))
-RETRY_BACKOFF = float(os.getenv("ROUTER_RETRY_BACKOFF", "0.7"))
-
-# Глобальный HTTP клиент для переиспользования соединений (Connection Pooling)
-http_client = httpx.AsyncClient(
-    timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=CONNECT_TIMEOUT)
-)
-
-# Ошибки, при которых запрос можно безопасно повторить
-RETRYABLE_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout)
-
-# Кэш отдельных клиентов для провайдеров с кастомными SSL-настройками
-_provider_clients: Dict[str, httpx.AsyncClient] = {}
+# Таймауты, ретраи и HTTP-клиенты живут в app/runtime.py.
 
 
 def get_provider_client(provider_name: str) -> httpx.AsyncClient:
@@ -1443,10 +1352,10 @@ def get_provider_client(provider_name: str) -> httpx.AsyncClient:
     ca_bundle = provider.get("ca_bundle")
     verify_ssl = provider.get("verify_ssl", True)
     if verify_ssl and not ca_bundle:
-        return http_client
+        return runtime.http_client
 
     cache_key = f"{provider_name}|{ca_bundle}|{verify_ssl}"
-    client = _provider_clients.get(cache_key)
+    client = runtime._provider_clients.get(cache_key)
     if client is not None:
         return client
 
@@ -1463,12 +1372,12 @@ def get_provider_client(provider_name: str) -> httpx.AsyncClient:
             ctx.verify_mode = ssl.CERT_NONE
     except Exception as e:
         logger.error(f"Ошибка создания SSL-контекста для '{provider_name}': {e}")
-        return http_client
+        return runtime.http_client
 
     client = httpx.AsyncClient(
-        timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=CONNECT_TIMEOUT), verify=ctx
+        timeout=httpx.Timeout(runtime.REQUEST_TIMEOUT, connect=runtime.CONNECT_TIMEOUT), verify=ctx
     )
-    _provider_clients[cache_key] = client
+    runtime._provider_clients[cache_key] = client
     logger.info(
         f"🔐 Отдельный SSL-клиент для провайдера '{provider_name}' "
         f"(verify={verify_ssl}, ca_bundle={ca_bundle or 'system'})"
@@ -1478,9 +1387,9 @@ def get_provider_client(provider_name: str) -> httpx.AsyncClient:
 
 async def invalidate_provider_clients(provider_name: str):
     """Сбрасывает кэш SSL-клиентов провайдера (после смены настроек SSL)."""
-    stale = [k for k in _provider_clients if k.startswith(f"{provider_name}|")]
+    stale = [k for k in runtime._provider_clients if k.startswith(f"{provider_name}|")]
     for key in stale:
-        client = _provider_clients.pop(key)
+        client = runtime._provider_clients.pop(key)
         try:
             # aclose() — асинхронный сброс пула; lifespan закроет клиент при остановке
             await client.aclose()
@@ -1496,7 +1405,7 @@ async def post_with_retry(
     body: dict,
     headers: dict,
     label: str = "",
-    attempts: int = RETRY_ATTEMPTS,
+    attempts: int = runtime.RETRY_ATTEMPTS,
 ):
     """
     POST с повторами при сетевых/SSL-ошибках.
@@ -1508,11 +1417,11 @@ async def post_with_retry(
     for attempt in range(1, attempts + 1):
         try:
             return await client.post(url, json=body, headers=headers)
-        except RETRYABLE_ERRORS as e:
+        except runtime.RETRYABLE_ERRORS as e:
             last_exc = e
             if attempt >= attempts:
                 raise
-            delay = RETRY_BACKOFF * (2 ** (attempt - 1))
+            delay = runtime.RETRY_BACKOFF * (2 ** (attempt - 1))
             logger.warning(
                 f"🔄 Повтор {attempt}/{attempts} через {delay:.1f}s — "
                 f"{type(e).__name__}: {e} → {url} {label}"
@@ -2102,7 +2011,7 @@ async def add_provider(request: Request):
 
 async def set_env_key(key_env: str, value: str):
     """Записывает/обновляет API-ключ в .env файл (атомарно)."""
-    env_file = Path(__file__).parent / ".env"
+    env_file = paths.env_file()
     if env_file.exists():
         content = env_file.read_text(encoding="utf-8")
         if f"{key_env}=" in content:
@@ -2124,7 +2033,7 @@ async def set_env_key(key_env: str, value: str):
     else:
         state._atomic_write(env_file, f"{key_env}={value}\n")
     # Обновляем в runtime
-    load_dotenv(override=True)
+    load_dotenv(paths.env_file(), override=True)
     logger.info(f"🔑 API-ключ {key_env} обновлён в .env")
 
 
@@ -2183,7 +2092,7 @@ async def delete_provider_key(name: str):
 
     # 1. Удаляем строку KEY= из .env (атомарно)
     key_removed = False
-    env_file = Path(__file__).parent / ".env"
+    env_file = paths.env_file()
     if env_file.exists():
         content = env_file.read_text(encoding="utf-8")
         new_lines = []
@@ -2589,12 +2498,12 @@ async def proxy(request: Request):
                                     f"\u2705 Stream fallback successful: {chain_spec}"
                                 )
                             return
-                    except RETRYABLE_ERRORS as e:
+                    except runtime.RETRYABLE_ERRORS as e:
                         attempt += 1
-                        if not sent_any and attempt < RETRY_ATTEMPTS:
-                            delay = RETRY_BACKOFF * (2 ** (attempt - 1))
+                        if not sent_any and attempt < runtime.RETRY_ATTEMPTS:
+                            delay = runtime.RETRY_BACKOFF * (2 ** (attempt - 1))
                             logger.warning(
-                                f"\U0001f504 Streaming: \u043f\u043e\u0432\u0442\u043e\u0440 {attempt}/{RETRY_ATTEMPTS} \u0447\u0435\u0440\u0435\u0437 "
+                                f"\U0001f504 Streaming: \u043f\u043e\u0432\u0442\u043e\u0440 {attempt}/{runtime.RETRY_ATTEMPTS} \u0447\u0435\u0440\u0435\u0437 "
                                 f"{delay:.1f}s \u2014 {type(e).__name__}: {e} \u2192 {target_url}"
                             )
                             await asyncio.sleep(delay)
@@ -2805,6 +2714,14 @@ def _run_dual_port():
         port=ROUTER_PORT,
         reload=False,
     )
+
+
+def __getattr__(name):
+    if name == "http_client":
+        return runtime.http_client
+    if name == "_provider_clients":
+        return runtime._provider_clients
+    raise AttributeError(name)
 
 
 if __name__ == "__main__":

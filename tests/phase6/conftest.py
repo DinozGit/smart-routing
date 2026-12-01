@@ -10,9 +10,9 @@ SmartRouter — фикстуры для Phase 6 (спринт «Багфикси
 - Каталог моделей и routing-конфиг уже изолируются корневыми фикстурами
   (tests/conftest.py::isolate_config) — здесь их повторно НЕ трогаем, чтобы
   не конфликтовать с порядком teardown.
-- .env: router.py вычисляет путь как ``Path(__file__).parent / ".env"`` на
-  каждый вызов (set_env_key / delete_provider_key). Для F3 подменяем
-  router.__file__ фикстурой mock_env_file, чтобы тесты писали в tmp,
+- .env: путь берётся из ``app.paths.ENV_FILE`` в момент вызова
+  (``paths.env_file()`` в set_env_key / delete_provider_key). Для F3
+  фикстура mock_env_file подменяет ``app.paths.ENV_FILE`` на tmp,
   не трогая реальный .env проекта.
 """
 
@@ -26,6 +26,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import router
+from app import paths
 
 # Боевой routing.json проекта — писать в него из тестов запрещено.
 PROJECT_ROUTING_FILE = Path(__file__).parent.parent.parent / "routing.json"
@@ -146,12 +147,13 @@ def mock_env_file(tmp_path, monkeypatch):
     """
     Перенаправляет .env проекта в tmp-файл.
 
-    router.py вычисляет путь к .env как ``Path(__file__).parent / ".env"``
-    в рантайме (set_env_key, delete_provider_key). Подмена router.__file__
-    заставляет писать в tmp — реальный .env проекта не затрагивается.
+    Код читает путь через ``paths.env_file()`` → ``app.paths.ENV_FILE``
+    в момент вызова (set_env_key / delete_provider_key). Подмена
+    ``app.paths.ENV_FILE`` заставляет писать в tmp — реальный .env
+    проекта не затрагивается.
     """
     env_file = tmp_path / ".env"
-    monkeypatch.setattr(router, "__file__", str(tmp_path / "router.py"))
+    monkeypatch.setattr(paths, "ENV_FILE", env_file)
     return env_file
 
 
