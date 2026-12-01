@@ -5,23 +5,62 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 
 from app.config import cfg
-from app.state import state
+from app.state import state, display_from_native, _usd_display_factor
 
 router = APIRouter()
+
+
+def _display_cost(rec, base: str, factor: float) -> float:
+    """
+    Display-сумма записи в текущей базе.
+
+    Приоритет — native-корзины ``by_currency`` (история не зависит от курса
+    задним числом). Fallback для старых/ручных записей — USD-канон, затем ``cost``.
+    """
+    if not isinstance(rec, dict):
+        return 0.0
+    buckets = rec.get("by_currency")
+    if isinstance(buckets, dict):
+        return display_from_native(buckets, base)
+    usd = rec.get("usd")
+    if usd is not None:
+        return float(usd) * factor
+    return float(rec.get("cost", 0.0))
+
 
 @router.get("/health")
 async def health():
     base_currency = cfg.get("currency", {}).get("base", "RUB")
+    display_cost = _display_cost(
+        state.stats, base_currency, _usd_display_factor(base_currency)
+    )
     return {
         "status": "ok",
-        "cost": f"{state.stats['total_cost']:.4f}",
+        "cost": f"{display_cost:.4f}",
         "currency": base_currency,
     }
 
 
 @router.get("/stats")
 async def get_stats():
-    return state.stats
+    base = cfg.get("currency", {}).get("base", "RUB")
+    factor = _usd_display_factor(base)
+    by_provider_display = {}
+    for p_name, rec in (state.stats.get("by_provider") or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        by_provider_display[p_name] = {
+            "cost": _display_cost(rec, base, factor),
+            "requests": int(rec.get("requests", 0)),
+        }
+    data = dict(state.stats)
+    data["base_currency"] = base
+    data["display"] = {
+        "base": base,
+        "total_cost": _display_cost(state.stats, base, factor),
+        "by_provider": by_provider_display,
+    }
+    return data
 
 
 @router.get("/currency")
@@ -42,15 +81,68 @@ async def put_currency(request: Request):
         data = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON")
-    rate = float(data.get("usd_rate", 0))
-    if rate <= 0:
-        raise HTTPException(status_code=400, detail="usd_rate must be > 0")
-    cfg["currency"]["usd_rate"] = rate
-    state.stats["usd_rate"] = rate
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+
+    currency_cfg = cfg.setdefault("currency", {})
+    current_base = currency_cfg.get("base", "RUB")
+
+    new_base = None
+    if data.get("base") is not None:
+        new_base = data["base"]
+        if new_base not in ("RUB", "USD"):
+            raise HTTPException(
+                status_code=400, detail="base must be 'RUB' or 'USD'"
+            )
+
+    rate = None
+    if data.get("usd_rate") is not None:
+        try:
+            rate = float(data["usd_rate"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="usd_rate must be > 0")
+        if rate <= 0:
+            raise HTTPException(status_code=400, detail="usd_rate must be > 0")
+
+    if new_base is None and rate is None:
+        raise HTTPException(
+            status_code=400, detail="usd_rate or base is required"
+        )
+
+    if rate is not None:
+        currency_cfg["usd_rate"] = rate
+        state.stats["usd_rate"] = rate
+
+    budgets_converted = False
+    base_changed = new_base is not None and new_base != current_base
+    if base_changed:
+        # Реальный потолок трат сохраняем: конвертируем лимиты в новую базу
+        usd_rate = float(currency_cfg.get("usd_rate", 90.0)) or 1.0
+        providers = (cfg.get("budgets") or {}).get("providers") or {}
+        for p_name, limit in list(providers.items()):
+            if limit is None:
+                continue
+            limit_f = float(limit)
+            if new_base == "USD":  # RUB → USD
+                providers[p_name] = round(limit_f / usd_rate, 2)
+            else:  # USD → RUB
+                providers[p_name] = round(limit_f * usd_rate, 2)
+            budgets_converted = True
+        currency_cfg["base"] = new_base
+        state.stats["currency"] = new_base
+
+    # Display-суммы зависят и от базы, и от курса — пересчитываем в обоих случаях
+    if base_changed or rate is not None:
+        state._recompute_display_fields()
+
     state.currency_source = "manual"
     state.currency_updated_at = time.time()
     await state.save_config_yaml()
-    return {"usd_rate": rate}
+    return {
+        "base": currency_cfg.get("base", "RUB"),
+        "usd_rate": float(currency_cfg.get("usd_rate", 90.0)),
+        "budgets_converted": budgets_converted,
+    }
 
 
 @router.post("/currency/refresh")
@@ -74,9 +166,10 @@ async def refresh_currency(request: Request):
 
 @router.get("/budgets")
 async def get_budgets():
-    """Текущие бюджеты и расход по провайдерам."""
+    """Текущие бюджеты и расход по провайдерам (в текущей базовой валюте)."""
     budgets = cfg.get("budgets", {})
     base = cfg.get("currency", {}).get("base", "RUB")
+    factor = _usd_display_factor(base)
     result = {
         "enabled": budgets.get("enabled", False),
         "period": budgets.get("period", "monthly"),
@@ -87,7 +180,8 @@ async def get_budgets():
     for name, limit in (budgets.get("providers") or {}).items():
         if limit is None:
             continue
-        spent = state.stats.get("by_provider", {}).get(name, {}).get("cost", 0.0)
+        rec = (state.stats.get("by_provider") or {}).get(name) or {}
+        spent = _display_cost(rec, base, factor)
         limit_f = float(limit)
         result["providers"][name] = {
             "limit": limit_f,

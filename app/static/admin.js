@@ -266,7 +266,13 @@
                     const cur = await fetch('/currency').then(function (r) {
                         return r.json();
                     });
-                    document.getElementById('money-base').textContent = cur.base || 'RUB';
+                    const baseEl = document.getElementById('money-base');
+                    if (baseEl) {
+                        const curBase = String(cur.base || 'RUB').toUpperCase();
+                        // Значение в select: только известные базы, иначе RUB.
+                        baseEl.value =
+                            curBase === 'USD' || curBase === 'RUB' ? curBase : 'RUB';
+                    }
                     document.getElementById('money-usd-rate').value = cur.usd_rate;
                 } catch (e) {}
                 try {
@@ -347,6 +353,39 @@
                 } catch (e) {
                     st.textContent = '❌ ' + e.message;
                 }
+            }
+
+            /**
+             * Смена базовой валюты (RUB ↔ USD).
+             * PUT /currency {base} — бэкенд пересчитывает лимиты бюджетов
+             * в новую базу и возвращает {base, usd_rate, budgets_converted}.
+             */
+            async function changeBaseCurrency() {
+                const st = document.getElementById('money-currency-status');
+                const sel = document.getElementById('money-base');
+                if (!sel) return;
+                const base = String(sel.value || 'RUB').toUpperCase();
+                st.textContent = '⏳ switching…';
+                try {
+                    const resp = await fetch('/currency', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ base: base }),
+                    });
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    const d = await resp.json();
+                    const newBase = String(d.base || base).toUpperCase();
+                    st.textContent =
+                        '✅ База: ' +
+                        newBase +
+                        (d.budgets_converted ? ', лимиты конвертированы' : '');
+                } catch (e) {
+                    st.textContent = '❌ ' + e.message;
+                }
+                // Синхронизируем Money и шапку с сервером (в т.ч. при ошибке —
+                // селект возвращается к фактической базе).
+                await loadMoney();
+                updateStats();
             }
 
             async function saveCurrencyRate() {
@@ -739,13 +778,28 @@
                 if (autoRefresh) refreshTimer = setTimeout(fetchLogs, 2000);
             }
 
+            // Базовая валюта для отображения сумм.
+            // Приоритет: display.base → base_currency → currency (старый формат).
+            function statsBaseCurrency(s) {
+                const disp = s && s.display ? s.display : null;
+                const raw = (disp && disp.base) || (s && s.base_currency) || (s && s.currency) || 'RUB';
+                return String(raw).toUpperCase();
+            }
+
+            // Сумма в текущей базе: display.total_cost → total_cost (fallback).
+            function statsTotalCost(s) {
+                const disp = s && s.display ? s.display : null;
+                const raw = disp && disp.total_cost != null ? disp.total_cost : s && s.total_cost;
+                return Number(raw || 0);
+            }
+
             function updateStats() {
                 fetch("/stats")
                     .then((r) => r.json())
                     .then((s) => {
-                        // Базовая валюта из /stats (currency.base). Fallback — RUB.
-                        const base = String(s.currency || "RUB").toUpperCase();
-                        const cost = Number(s.total_cost || 0).toFixed(4);
+                        // Базовая валюта из /stats. Fallback — RUB.
+                        const base = statsBaseCurrency(s);
+                        const cost = statsTotalCost(s).toFixed(4);
                         document.getElementById("s-req").textContent =
                             s.requests || 0;
                         document.getElementById("s-routed").textContent =

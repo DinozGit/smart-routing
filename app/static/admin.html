@@ -75,8 +75,11 @@
             <div class="config-card">
                 <div class="config-title">💱 Currency rate</div>
                 <div class="config-row">
-                    <label>Base:</label>
-                    <span class="readonly-val" id="money-base">—</span>
+                    <label for="money-base">Base currency:</label>
+                    <select id="money-base" onchange="changeBaseCurrency()">
+                        <option value="RUB">RUB — ₽</option>
+                        <option value="USD">USD — $</option>
+                    </select>
                 </div>
                 <div class="config-row">
                     <label>USD rate (₽ за $1):</label>

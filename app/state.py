@@ -23,6 +23,86 @@ from app import runtime
 from app.logging_setup import logger
 
 
+def _usd_display_factor(base: str | None = None) -> float:
+    """
+    Сколько единиц базовой валюты стоит 1 USD — множитель для отображения.
+
+    Канонический учёт ведётся в USD; производные поля (``total_cost``,
+    ``cost``, ``cost_base``) считаются как ``usd * _usd_display_factor()``.
+    Не зависит от ``_to_base_factor`` из ``app.usage``: та возвращает
+    единицы базы за 1 единицу конкретной валюты цены.
+    """
+    currency_cfg = cfg.get("currency", {}) or {}
+    if base is None:
+        base = currency_cfg.get("base", "RUB")
+    if base == "USD":
+        return 1.0
+    if base == "RUB":
+        return float(currency_cfg.get("usd_rate", 90.0))
+    rates = currency_cfg.get("rates", {}) or {}
+    if base in rates:
+        return float(rates[base])
+    logger.warning(
+        f"\u26a0\ufe0f Неизвестная базовая валюта '{base}', используется usd_rate"
+    )
+    return float(currency_cfg.get("usd_rate", 90.0))
+
+
+def display_from_native(
+    buckets: dict[str, float] | None, base: str | None = None
+) -> float:
+    """
+    Пересчитывает native-корзины ``{валюта: сумма}`` в базовую валюту.
+
+    Нативные суммы не зависят от курса задним числом: рублёвая трата
+    остаётся рублёвой при любом изменении ``usd_rate``, а долларовая
+    пересчитывается по текущему курсу. ``NONE`` (бесплатные модели)
+    вклада не даёт.
+    """
+    if not isinstance(buckets, dict) or not buckets:
+        return 0.0
+    currency_cfg = cfg.get("currency", {}) or {}
+    if base is None:
+        base = currency_cfg.get("base", "RUB")
+    usd_rate = float(currency_cfg.get("usd_rate", 90.0)) or 1.0
+    rates = currency_cfg.get("rates", {}) or {}
+
+    def _rub_per_unit(cur: str) -> float | None:
+        """Сколько RUB стоит 1 единица валюты (None — неизвестная)."""
+        if cur == "RUB":
+            return 1.0
+        if cur == "USD":
+            return usd_rate
+        if cur in rates:
+            return float(rates[cur])
+        return None
+
+    def _factor(cur: str) -> float:
+        """Сколько единиц базы стоит 1 единица валюты."""
+        if cur == "NONE":
+            return 0.0
+        if cur == base:
+            return 1.0
+        cur_rub = _rub_per_unit(cur)
+        base_rub = _rub_per_unit(base)
+        if cur_rub is None or base_rub is None:
+            unknown = cur if cur_rub is None else base
+            logger.warning(
+                f"\u26a0\ufe0f Неизвестная валюта '{unknown}' в native-корзине, вклад 0"
+            )
+            return 0.0
+        return cur_rub / base_rub
+
+    total = 0.0
+    for cur, amount in buckets.items():
+        try:
+            value = float(amount)
+        except (TypeError, ValueError):
+            continue
+        total += value * _factor(str(cur))
+    return total
+
+
 def get_role_default_model(role_name: str) -> str | None:
     """
     Возвращает default_model роли.
@@ -856,11 +936,14 @@ class RouterState:
 
     def _load_usage(self):
         """Загружает usage.json при старте; сбрасывает при смене периода."""
+        base = cfg.get("currency", {}).get("base", "RUB")
         self.usage = {
             "period": self._current_period(),
-            "base_currency": cfg.get("currency", {}).get("base", "RUB"),
+            "base_currency": base,
             "providers": {},
             "total_cost": 0.0,
+            "total_cost_usd": 0.0,
+            "by_currency": {},
         }
         if not self.usage_file.exists():
             return
@@ -870,6 +953,18 @@ class RouterState:
                 self.usage = data
         except Exception:
             logger.warning("Не удалось загрузить usage.json, начинаем с чистого листа")
+        self._migrate_usage_to_usd()
+        self._migrate_usage_buckets()
+        # Производные (display) поля приводим к текущей базовой валюте
+        factor = _usd_display_factor(base)
+        self.usage["base_currency"] = base
+        usage_buckets = self.usage.get("by_currency")
+        if isinstance(usage_buckets, dict):
+            self.usage["total_cost"] = display_from_native(usage_buckets, base)
+        else:
+            self.usage["total_cost"] = (
+                float(self.usage.get("total_cost_usd", 0.0)) * factor
+            )
         # Восстанавливаем расход по провайдерам (нужно для enforcement бюджетов)
         providers = self.usage.get("providers")
         if isinstance(providers, dict) and providers:
@@ -877,12 +972,132 @@ class RouterState:
             for p_name, rec in providers.items():
                 if not isinstance(rec, dict):
                     continue
+                usd = float(rec.get("usd", 0.0))
+                rec["usd"] = usd
+                rec_buckets = rec.get("by_currency")
+                if isinstance(rec_buckets, dict):
+                    rec["cost"] = display_from_native(rec_buckets, base)
+                else:
+                    rec_buckets = {}
+                    rec["cost"] = usd * factor
                 bp[p_name] = {
-                    "cost": float(rec.get("cost", 0.0)),
+                    "cost": rec["cost"],
+                    "usd": usd,
+                    "by_currency": dict(rec_buckets),
                     "requests": int(rec.get("requests", 0)),
                     "input": int(rec.get("input", 0)),
                     "output": int(rec.get("output", 0)),
                 }
+
+    def _migrate_usage_to_usd(self):
+        """
+        Миграция usage.json без канонических USD-полей.
+
+        Старые записи хранили ``cost`` в базе, действовавшей на момент записи
+        (``base_currency``), поэтому канон восстанавливаем как
+        ``usd = cost / _usd_display_factor(старая база)``.
+        """
+        usage = self.usage
+        old_base = usage.get("base_currency") or cfg.get("currency", {}).get(
+            "base", "RUB"
+        )
+        old_factor = _usd_display_factor(old_base) or 1.0
+        migrated = []
+        providers = usage.get("providers")
+        if isinstance(providers, dict):
+            for p_name, rec in providers.items():
+                if not isinstance(rec, dict) or "usd" in rec:
+                    continue
+                rec["usd"] = float(rec.get("cost", 0.0)) / old_factor
+                migrated.append(p_name)
+        if "total_cost_usd" not in usage:
+            usage["total_cost_usd"] = float(usage.get("total_cost", 0.0)) / old_factor
+            migrated.append("total_cost")
+        if migrated:
+            logger.info(
+                f"\U0001f4b1 usage.json: миграция в USD-канон "
+                f"(база {old_base}, factor {old_factor:g}): {', '.join(migrated)}"
+            )
+
+    def _migrate_usage_buckets(self):
+        """
+        Миграция usage.json без native-корзин: ``by_currency`` восстанавливаем
+        как ``{base_currency: cost}`` — суммы хранились в базе на момент записи.
+        """
+        usage = self.usage
+        old_base = usage.get("base_currency") or cfg.get("currency", {}).get(
+            "base", "RUB"
+        )
+        migrated = []
+        providers = usage.get("providers")
+        if isinstance(providers, dict):
+            for p_name, rec in providers.items():
+                if not isinstance(rec, dict):
+                    continue
+                if isinstance(rec.get("by_currency"), dict):
+                    continue
+                rec["by_currency"] = {old_base: float(rec.get("cost", 0.0))}
+                migrated.append(p_name)
+        if not isinstance(usage.get("by_currency"), dict):
+            usage["by_currency"] = {old_base: float(usage.get("total_cost", 0.0))}
+            migrated.append("total_cost")
+        if migrated:
+            logger.info(
+                f"\U0001f4b1 usage.json: миграция native-корзин "
+                f"(база {old_base}): {', '.join(migrated)}"
+            )
+
+    def _recompute_display_fields(self):
+        """
+        Пересчитывает производные (display) поля в текущей базовой валюте.
+
+        Источник — native-корзины ``by_currency``: история не зависит от курса
+        задним числом. Если корзин нет (старые/ручные записи) — fallback на
+        USD-канон ``usd * _usd_display_factor()``.
+
+        Корзины: ``stats['by_currency']``, ``stats['by_provider'][p]['by_currency']``,
+        ``stats['by_model'][m]['by_currency']``, ``usage['by_currency']``,
+        ``usage['providers'][p]['by_currency']``.
+        """
+        base = cfg.get("currency", {}).get("base", "RUB")
+        factor = _usd_display_factor(base)
+        stats = self.stats
+        stats["currency"] = base
+
+        def _display(rec: dict) -> float:
+            buckets = rec.get("by_currency")
+            if isinstance(buckets, dict):
+                return display_from_native(buckets, base)
+            return float(rec.get("usd", 0.0)) * factor
+
+        total_buckets = stats.get("by_currency")
+        if isinstance(total_buckets, dict):
+            stats["total_cost"] = display_from_native(total_buckets, base)
+        else:
+            stats["total_cost"] = float(stats.get("usd_equivalent", 0.0)) * factor
+        for rec in (stats.get("by_provider") or {}).values():
+            if not isinstance(rec, dict):
+                continue
+            rec["cost"] = _display(rec)
+        for rec in (stats.get("by_model") or {}).values():
+            if not isinstance(rec, dict):
+                continue
+            rec["cost_base"] = _display(rec)
+
+        usage = getattr(self, "usage", None)
+        if not isinstance(usage, dict):
+            return
+        usage["base_currency"] = base
+        usage_buckets = usage.get("by_currency")
+        if isinstance(usage_buckets, dict):
+            usage["total_cost"] = display_from_native(usage_buckets, base)
+        else:
+            usage["total_cost"] = float(usage.get("total_cost_usd", 0.0)) * factor
+        for rec in (usage.get("providers") or {}).values():
+            if not isinstance(rec, dict):
+                continue
+            rec["cost"] = _display(rec)
+        self._usage_dirty = True
 
     def _current_period(self) -> str:
         """Текущий календарный период (YYYY-MM)."""
