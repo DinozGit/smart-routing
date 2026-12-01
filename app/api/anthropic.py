@@ -460,14 +460,22 @@ async def _stream_events(openai_body: dict, model: str):
     content_block_stop)+ → message_delta → message_stop. Блоки открываются
     лениво: text — на первой текстовой дельте, tool_use — на первой дельте
     `tool_calls[i]`. Ошибка — `event: error` и завершение потока.
+
+    `message_start` отправляется СРАЗУ, до обращения к внутреннему прокси:
+    клиенты (Claude Desktop) считают первое событие признаком жизни и
+    обрывают соединение по таймауту, если оно приходит только с ответом
+    провайдера.
     """
     message_id = f"msg_{uuid.uuid4().hex}"
+    # Признак жизни — сразу, не дожидаясь ответа провайдера.
+    yield _message_start(message_id, model)
 
     async with httpx.AsyncClient(
         transport=_transport(), base_url=_INTERNAL_BASE_URL, timeout=_timeout()
     ) as client:
         async with client.stream("POST", _CHAT_PATH, json=openai_body) as resp:
             if resp.status_code >= 400:
+                # message_start уже ушёл — ошибку отдаём только событием.
                 raw = await resp.aread()
                 message = _stream_error_message(raw, resp.status_code)
                 logger.warning(
@@ -485,8 +493,6 @@ async def _stream_events(openai_body: dict, model: str):
                     },
                 )
                 return
-
-            yield _message_start(message_id, model)
 
             text_len = 0
             json_len = 0

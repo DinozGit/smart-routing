@@ -15,6 +15,7 @@ Phase 10 — Anthropic Messages shim (Спринт 8, волна 2, шаг 2a).
 - ``state.stats`` / ``state.providers`` — снапшот и восстановление.
 """
 
+import asyncio
 import copy
 import json
 import sys
@@ -64,6 +65,8 @@ class InternalController:
 
     def reset(self):
         self.calls: list[dict] = []
+        # Искусственная задержка «провайдера» (сек). 0 — отвечает сразу.
+        self.delay = 0.0
         self.nonstream_status = 200
         self.nonstream_payload = copy.deepcopy(MOCK_OPENAI_RESPONSE)
         self.stream_status = 200
@@ -72,7 +75,10 @@ class InternalController:
     def last_body(self) -> dict | None:
         return self.calls[-1]["body"] if self.calls else None
 
-    def handler(self, request: httpx.Request) -> httpx.Response:
+    async def handler(self, request: httpx.Request) -> httpx.Response:
+        # httpx.MockTransport умеет await'ить async-хэндлер (см. handle_async_request).
+        if self.delay:
+            await asyncio.sleep(self.delay)
         body = json.loads(request.content) if request.content else {}
         self.calls.append({"path": request.url.path, "body": body})
         if body.get("stream"):
