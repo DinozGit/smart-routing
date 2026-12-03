@@ -348,17 +348,18 @@ class TestExtraHeaders:
 
 
 class TestV1ModelsCompositeIds:
-    """GET /v1/models возвращает составные ID provider::model_id."""
+    """GET /v1/models возвращает id в gateway-формате provider/vendor/model."""
 
     async def test_v1_models_has_composite_ids(self, client):
-        """ID моделей содержат ::."""
+        """ID моделей не содержат :: и начинаются с provider/."""
         resp = await client.get("/v1/models")
         assert resp.status_code == 200
         data = resp.json()
         for model in data["data"]:
-            assert "::" in model["id"], (
-                f"ID не составной: {model['id']}"
+            assert "::" not in model["id"], (
+                f"ID в старом формате: {model['id']}"
             )
+            assert model["id"].startswith(f"{model['provider']}/")
 
     async def test_v1_models_provider_prefix(self, client):
         """ID начинается с имени провайдера."""
@@ -366,7 +367,7 @@ class TestV1ModelsCompositeIds:
         data = resp.json()
         ids = [m["id"] for m in data["data"]]
         # config.yaml модели имеют префикс default_provider
-        assert any(i.startswith("routerai::") for i in ids)
+        assert any(i.startswith("routerai/") for i in ids)
 
 
 # ============================================================

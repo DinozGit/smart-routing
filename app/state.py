@@ -795,6 +795,7 @@ class RouterState:
         return {
             "id": m["id"],
             "provider": provider_name,
+            "created": m.get("created") or 0,
             "name": m.get("name", m["id"]),
             "description": m.get("description", ""),
             "context_length": m.get("context_length", 0),
@@ -821,6 +822,8 @@ class RouterState:
         return {
             "id": m.get("name", m.get("model", "")),
             "provider": provider_name,
+            # Ollama не отдаёт дату создания модели — 0 достаточно (каталог подставит last_sync).
+            "created": 0,
             "name": m.get("name", m.get("model", "")),
             "description": "",
             "context_length": m.get("details", {}).get("context_length", 0),

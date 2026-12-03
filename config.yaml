@@ -151,3 +151,12 @@ claude_shim:
     "anthropic/claude-opus-4.1": "routerai::deepseek/deepseek-v4.1-flash-1017"
     "anthropic/claude-haiku-4.5": "routerai::deepseek/deepseek-v4.1-flash-1017"
     "anthropic/claude-sonnet-4-5": "routerai::deepseek/deepseek-v4.1-flash-1017"
+
+# Gateway-каталог /v1/models (OpenRouter-совместимый).
+# require_tools — в каталог попадают только модели с tools (config.yaml-модели — исключение).
+# id_format — форма id в ответе; на вход по-прежнему принимаем provider::model_id.
+# hide_degraded — скрывать модели, помеченные degraded.
+claude_gateway:
+  require_tools: true
+  id_format: "provider/vendor/model"
+  hide_degraded: false

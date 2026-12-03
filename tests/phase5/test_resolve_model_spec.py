@@ -37,13 +37,13 @@ class TestResolveModelSpec:
         assert model_id == "deepseek/deepseek-chat"
 
     def test_bare_id_one_provider(self):
-        """Голый ID у 1 НЕ-default провайдера → default_provider (F1: fail-closed)."""
+        """Голый ID у 1 НЕ-default провайдера → этот провайдер (D4: уважаем выбор)."""
         router.state.models_by_provider = {
             "openrouter": ["deepseek/deepseek-chat"],
         }
         prov, model_id = router.resolve_model_spec("deepseek/deepseek-chat")
-        # F1: source="client", allow_cross_provider_bare_id=false → default_provider
-        assert prov == "routerai"
+        # D4: id найден в каталоге → резолвится к единственному провайдеру
+        assert prov == "openrouter"
         assert model_id == "deepseek/deepseek-chat"
 
     def test_bare_id_two_providers(self):

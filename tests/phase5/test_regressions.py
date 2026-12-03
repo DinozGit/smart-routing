@@ -485,8 +485,9 @@ class TestBug4DoublePrefix:
     Старый код делал f'{{default_provider}}::{model_name}' →
     'routerai::routerai::model'. Двойной префикс.
 
-    Исправление: _split_config_model_key() разделяет по первому ::,
-    и composite_id строится из provider + model_id по отдельности.
+    Спринт 9: id в gateway-формате 'provider/vendor/model' (без ::).
+    Исправление по-прежнему в _split_config_model_key() — префикс
+    строится из provider + model_id по отдельности.
     """
 
     def test_split_bare_key(self):
@@ -508,7 +509,7 @@ class TestBug4DoublePrefix:
         assert model_id == "b::c"
 
     async def test_v1_models_no_double_prefix(self, client):
-        """GET /v1/models → ни одного ID с двумя ::."""
+        """GET /v1/models → id в формате provider/vendor/model, без ::."""
         # Добавляем модель в кеш, чтобы проверить обе ветки list_models
         router.state.available_models = {
             "openrouter::some/test-model": {
@@ -529,8 +530,11 @@ class TestBug4DoublePrefix:
 
         for model in data["data"]:
             mid = model["id"]
-            assert mid.count("::") == 1, (
-                f"ID содержит {mid.count('::')} :: (должен быть 1): {mid}"
+            assert "::" not in mid, (
+                f"ID в старом формате: {mid}"
+            )
+            assert mid.startswith(f"{model['provider']}/"), (
+                f"Нет префикса провайдера: {mid}"
             )
 
 

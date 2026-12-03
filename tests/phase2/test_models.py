@@ -99,13 +99,13 @@ class TestV1ModelsUnion:
     """GET /v1/models — объединение config.yaml + кеш."""
 
     async def test_returns_config_models(self, client):
-        """Модели из config.yaml всегда есть (составные ID)."""
+        """Модели из config.yaml всегда есть (gateway-формат provider/vendor/model)."""
         resp = await client.get("/v1/models")
         data = resp.json()
         ids = [m["id"] for m in data["data"]]
-        # Из config.yaml — теперь с префиксом провайдера
-        assert "routerai::deepseek/deepseek-v4-flash" in ids
-        assert "routerai::deepseek/deepseek-v4-pro" in ids
+        # Из config.yaml — с префиксом провайдера
+        assert "routerai/deepseek/deepseek-v4-flash" in ids
+        assert "routerai/deepseek/deepseek-v4-pro" in ids
 
     async def test_returns_cached_models(self, client, monkeypatch):
         """Модели из кеша добавляются к config.yaml (составные ID)."""
@@ -131,10 +131,10 @@ class TestV1ModelsUnion:
         resp = await client.get("/v1/models")
         data = resp.json()
         ids = [m["id"] for m in data["data"]]
-        assert "routerai::test/cached-model" in ids
+        assert "routerai/test/cached-model" in ids
 
     async def test_no_duplicates(self, client, monkeypatch):
-        """Модель из config.yaml не дублируется (составные ID)."""
+        """Модель из config.yaml не дублируется (gateway-формат)."""
         # Добавим в кеш модель, которая уже есть в config.yaml
         monkeypatch.setattr(
             router.state,
@@ -158,7 +158,7 @@ class TestV1ModelsUnion:
         resp = await client.get("/v1/models")
         data = resp.json()
         ids = [m["id"] for m in data["data"]]
-        assert ids.count("routerai::deepseek/deepseek-v4-flash") == 1
+        assert ids.count("routerai/deepseek/deepseek-v4-flash") == 1
 
 
 class TestLogUsageWithCache:

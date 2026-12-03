@@ -23,7 +23,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from app import runtime
 from app.config import cfg
 from app.logging_setup import logger
-from app.state import get_role_default_model
+from app.routing import _model_in_catalog
+from app.state import get_role_default_model, state
 
 router = APIRouter()
 
@@ -80,13 +81,24 @@ def _resolve_internal_model(requested: str) -> str:
     """
     Модель для внутреннего прокси по запрошенной клиентом.
 
-    Составной id (`provider::model_id`, как в `/v1/models`) передаём как есть —
-    выбор в пикере клиента должен работать. Иначе (Claude Code присылает
-    `claude-*`) — `claude_shim.model`, затем роль coordinator. По каталогу не
-    валидируем: неизвестный id пусть вернёт ошибку провайдера, а не тихую
-    подмену модели.
+    Pass-through без подмены:
+    - `provider::model_id` (как в старом `/v1/models`) — как есть;
+    - `provider/vendor/model` с известным провайдером — как есть;
+    - голый id, найденный в каталоге, — как есть.
+
+    Иначе (Claude Code присылает `claude-*`) — `claude_shim.model`, затем
+    роль coordinator. По каталогу не валидируем: неизвестный id пусть вернёт
+    ошибку провайдера, а не тихую подмену модели.
     """
-    if requested and "::" in requested:
+    if not requested:
+        return _shim_model()
+    if "::" in requested:
+        return requested
+    if "/" in requested:
+        provider = requested.split("/", 1)[0]
+        if provider in state.providers:
+            return requested
+    if _model_in_catalog(requested):
         return requested
     return _shim_model()
 

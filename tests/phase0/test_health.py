@@ -53,22 +53,22 @@ class TestModels:
             assert "owned_by" in model
 
     async def test_v1_models_contains_flash(self, client):
-        """В списке есть routerai::deepseek/deepseek-v4-flash."""
+        """В списке есть routerai/deepseek/deepseek-v4-flash."""
         resp = await client.get("/v1/models")
         data = resp.json()
         ids = [m["id"] for m in data["data"]]
-        assert "routerai::deepseek/deepseek-v4-flash" in ids
+        assert "routerai/deepseek/deepseek-v4-flash" in ids
 
     async def test_v1_models_contains_pro(self, client):
-        """В списке есть routerai::deepseek/deepseek-v4-pro."""
+        """В списке есть routerai/deepseek/deepseek-v4-pro."""
         resp = await client.get("/v1/models")
         data = resp.json()
         ids = [m["id"] for m in data["data"]]
-        assert "routerai::deepseek/deepseek-v4-pro" in ids
+        assert "routerai/deepseek/deepseek-v4-pro" in ids
 
     async def test_v1_models_contains_qwen(self, client):
-        """В списке есть routerai::qwen/qwen3-coder-next."""
+        """В списке есть routerai/qwen/qwen3-coder-next."""
         resp = await client.get("/v1/models")
         data = resp.json()
         ids = [m["id"] for m in data["data"]]
-        assert "routerai::qwen/qwen3-coder-next" in ids
+        assert "routerai/qwen/qwen3-coder-next" in ids

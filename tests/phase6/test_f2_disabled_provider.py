@@ -86,8 +86,8 @@ class TestF2DisabledProvider:
         resp = await client.get("/v1/models")
         assert resp.status_code == 200
         ids = [m["id"] for m in resp.json()["data"]]
-        assert not any(i.startswith("openrouter::") for i in ids), ids
-        assert "routerai::deepseek/deepseek-v4-flash" in ids
+        assert not any(i.startswith("openrouter/") for i in ids), ids
+        assert "routerai/deepseek/deepseek-v4-flash" in ids
 
     async def test_disabled_provider_skipped_in_sync_all(
         self, client, disable_provider, monkeypatch

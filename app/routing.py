@@ -40,6 +40,52 @@ def _split_config_model_key(key: str) -> tuple[str | None, str]:
     return None, key
 
 
+def _split_provider_path(spec: str) -> tuple[str, str] | None:
+    """
+    Разбирает path-форму id из gateway-каталога: "provider/vendor/model".
+
+    Path-форма считается явным провайдером, если первый сегмент — известный
+    провайдер **и** остаток есть в каталоге этого провайдера. Если каталог
+    провайдера пуст (холодный старт) — считаем явным (проверить нельзя).
+    Пример: "routerai/anthropic/claude-opus-4.1" →
+    ("routerai", "anthropic/claude-opus-4.1").
+    """
+    if "/" not in spec:
+        return None
+    provider, rest = spec.split("/", 1)
+    if provider not in state.providers:
+        return None
+    catalog = state.models_by_provider.get(provider) or []
+    if catalog and rest not in catalog:
+        return None
+    return provider, rest
+
+
+def _pick_provider_for_bare_id(model_id: str) -> str:
+    """
+    Детерминированно выбирает провайдера для bare id, найденного в каталоге.
+
+    Кандидаты — только enabled-провайдеры, у которых модель есть.
+    Приоритет: default_provider → единственный кандидат → первый enabled
+    в порядке state.providers. Нет кандидатов → default_provider.
+    """
+    candidates = [
+        prov
+        for prov, ids in state.models_by_provider.items()
+        if model_id in ids and state.is_provider_enabled(prov)
+    ]
+    if not candidates:
+        return state.default_provider
+    if state.default_provider in candidates:
+        return state.default_provider
+    if len(candidates) == 1:
+        return candidates[0]
+    for prov in state.providers:
+        if prov in candidates:
+            return prov
+    return state.default_provider
+
+
 # ============================================================
 # 🧠 ПРЕДКОМПИЛИРОВАННЫЕ РЕГУЛЯРНЫЕ ВЫРАЖЕНИЯ (ОПТИМИЗАЦИЯ)
 # ============================================================
@@ -58,10 +104,13 @@ def resolve_model_spec(spec: str, source: str = "client") -> tuple[str, str]:
 
     spec может быть:
     - "provider::model_id" — составной ключ
+    - "provider/vendor/model" — path-форма gateway-каталога
     - "model_id" — голый ID, ищется в каталоге
 
     source — контекст вызова:
-    - "client": голый ID не пересекает провайдеров (ищется только в default_provider)
+    - "client": голый ID, найденный в каталоге, резолвится детерминированно
+      (default → единственный провайдер → default с warning); не найденный —
+      не пересекает провайдеров без allow_cross_provider_bare_id
     - "config": поиск по всем провайдерам (операторский конфиг)
 
     Если провайдер не указан или не найден — используется default_provider.
@@ -78,7 +127,16 @@ def resolve_model_spec(spec: str, source: str = "client") -> tuple[str, str]:
             return state.default_provider, model_id
         # F5: явное указание провайдера
         logger.info(
-            f"\U0001f4cd Модель '{model_id}' \u2192 провайдер '{prov}' (источник: явное указание)"
+            f"\U0001f4cd Модель '{model_id}' \u2192 провайдер '{prov}' (источник: явный)"
+        )
+        return prov, model_id
+
+    # D4: path-форма gateway-каталога — "provider/vendor/model"
+    path_form = _split_provider_path(spec)
+    if path_form:
+        prov, model_id = path_form
+        logger.info(
+            f"\U0001f4cd Модель '{model_id}' \u2192 провайдер '{prov}' (источник: явный)"
         )
         return prov, model_id
 
@@ -87,63 +145,25 @@ def resolve_model_spec(spec: str, source: str = "client") -> tuple[str, str]:
         # Каталог ещё не загружен
         return state.default_provider, spec
 
-    if source == "client":
-        allow_cross = state.config.get("allow_cross_provider_bare_id", False)
-        if not allow_cross:
-            # Ищем только в каталоге default_provider
-            default_provider = state.default_provider
-            default_ids = state.models_by_provider.get(default_provider, [])
-            if spec in default_ids:
-                # F5: найден в каталоге default_provider
-                logger.info(
-                    f"\U0001f4cd Модель '{spec}' \u2192 провайдер '{default_provider}' (источник: каталог)"
-                )
-                return default_provider, spec
+    # D4: голый id, найденный в каталоге, — уважаем выбор клиента.
+    if _model_in_catalog(spec):
+        prov = _pick_provider_for_bare_id(spec)
+        logger.info(
+            f"\U0001f4cd Модель '{spec}' \u2192 провайдер '{prov}' (источник: каталог)"
+        )
+        return prov, spec
 
-            # Ищем у других провайдеров
-            candidates = []
-            for prov, ids in state.models_by_provider.items():
-                if prov != default_provider and spec in ids:
-                    candidates.append(prov)
-
-            if candidates:
-                # F5: голый ID доступен только у других провайдеров
-                logger.info(
-                    f"\U0001f512 Голый ID '{spec}' доступен только у провайдеров {candidates} "
-                    f"\u2014 используется default '{default_provider}' "
-                    f"(routing.allow_cross_provider_bare_id=false)"
-                )
-            else:
-                logger.warning(
-                    f"\u26a0\ufe0f Модель '{spec}' не найдена в каталоге, "
-                    f"используется default '{default_provider}'"
-                )
-            return default_provider, spec
-
-        # allow_cross_provider_bare_id == true: старое поведение (поиск по всем)
-        candidates = []
-        for prov, ids in state.models_by_provider.items():
-            if spec in ids:
-                candidates.append(prov)
-
-        if len(candidates) == 1:
-            logger.info(
-                f"\U0001f4cd Модель '{spec}' \u2192 провайдер '{candidates[0]}' (источник: каталог)"
-            )
-            return candidates[0], spec
-        elif len(candidates) > 1:
-            logger.warning(
-                f"\u26a0\ufe0f Модель '{spec}' у нескольких провайдеров: {candidates}, "
-                f"используется default '{state.default_provider}'"
-            )
-        else:
-            logger.warning(
-                f"\u26a0\ufe0f Модель '{spec}' не найдена в каталоге, "
-                f"используется default '{state.default_provider}'"
-            )
+    # Не найден — прежняя логика (allow_cross_provider_bare_id).
+    if source == "client" and not state.config.get(
+        "allow_cross_provider_bare_id", False
+    ):
+        logger.warning(
+            f"\u26a0\ufe0f Модель '{spec}' не найдена в каталоге, "
+            f"используется default '{state.default_provider}'"
+        )
         return state.default_provider, spec
 
-    # source == "config": старое поведение (поиск по всем провайдерам)
+    # allow_cross_provider_bare_id == true или source == "config": поиск по всем
     candidates = []
     for prov, ids in state.models_by_provider.items():
         if spec in ids:
@@ -181,6 +201,8 @@ def smart_route_model(
       - spec: составная спецификация "provider::model_id"
       - role: имя роли (coordinator / worker_default / worker_img) или ""
       - reason: человекочитаемое объяснение
+
+    Приоритет D4: явный выбор провайдера → [AGENT:tag] → каталог → flash/qwen → coordinator.
     """
     # 0. Явная составная спецификация от клиента ("provider::model") — точное указание.
     #    Уважаем её: модель и провайдер как есть, ролевые настройки не применяются.
@@ -189,20 +211,13 @@ def smart_route_model(
         if prov in state.providers:
             return requested_model, "", "Явная спецификация провайдера"
 
-    # 1. Явная модель — если уже содержит flash или qwen, резолвим в составной вид
-    if any(m in requested_model.lower() for m in ["flash", "qwen"]):
-        spec = _normalize_to_composite(requested_model, source="client")
-        return spec, "", "Без изменений (уже дешевая)"
+    # 0.5. Явная path-форма gateway-каталога ("provider/vendor/model").
+    path_form = _split_provider_path(requested_model)
+    if path_form:
+        prov, model_id = path_form
+        return f"{prov}::{model_id}", "", "Явная спецификация провайдера"
 
     messages = body.get("messages", [])
-    if not messages:
-        coord_model = (
-            state.config.get("role_models", {}).get("coordinator")
-            or get_role_default_model("coordinator")
-            or requested_model
-        )
-        spec = _normalize_to_composite(coord_model, source="config")
-        return spec, "coordinator", "Нет сообщений -> coordinator"
 
     # Ищем системный промпт и последнее сообщение пользователя
     system_prompt = ""
@@ -246,7 +261,7 @@ def smart_route_model(
                 return (spec, role, f"{mech}: {agent} (auto -> {role} default)")
         return None
 
-    # 1.5 Agent tag [AGENT:name] — НАИВЫСШИЙ ПРИОРИТЕТ
+    # 1. Agent tag [AGENT:name] — приоритетнее каталога
     if last_user_msg:
         tag_match = AGENT_TAG_PATTERN.search(last_user_msg)
         if tag_match:
@@ -254,6 +269,26 @@ def smart_route_model(
             result = _resolve_or_fallback(agent, f"Agent tag: {agent}")
             if result:
                 return result
+
+    # 2. Голый id, найденный в каталоге — уважаем выбор клиента (role="").
+    if requested_model and _model_in_catalog(requested_model):
+        spec = _normalize_to_composite(requested_model, source="client")
+        logger.info(f"\U0001f3af Выбор клиента: {requested_model}")
+        return spec, "", "Выбор клиента"
+
+    # 3. Явная модель — если уже содержит flash или qwen, резолвим в составной вид
+    if any(m in requested_model.lower() for m in ["flash", "qwen"]):
+        spec = _normalize_to_composite(requested_model, source="client")
+        return spec, "", "Без изменений (уже дешевая)"
+
+    if not messages:
+        coord_model = (
+            state.config.get("role_models", {}).get("coordinator")
+            or get_role_default_model("coordinator")
+            or requested_model
+        )
+        spec = _normalize_to_composite(coord_model, source="config")
+        return spec, "coordinator", "Нет сообщений -> coordinator"
 
     if not last_user_msg:
         coord_model = (
@@ -264,7 +299,7 @@ def smart_route_model(
         spec = _normalize_to_composite(coord_model)
         return spec, "coordinator", "Пустой user prompt -> coordinator"
 
-    # 8. Default — ничего не распознано → Coordinator
+    # 4. Default — ничего не распознано → Coordinator
     coord_model = (
         state.config.get("role_models", {}).get("coordinator")
         or get_role_default_model("coordinator")

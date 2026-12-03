@@ -1,199 +1,186 @@
-# 🧩 Спринт 9 — Алиасы, роли в кодинге, каталог
+# 🧩 Спринт 9 — Gateway-каталог (B12) · desktop-трек закрыт
 
-> База: `main` после спринта 8. **429 тестов**, Claude Desktop проверен руками
-> (чат + кодинг с tool-циклом). Документ самодостаточен.
+> База: `main` @ `6e7a4cc` + волна 0 в рабочем дереве (не закоммичена).
+> **475 тестов зелёные** (проверено). Документ самодостаточен: его достаточно
+> открыть в новом чате.
 
-## 0. Старт в новом чате
+## 0. Итог спринта
 
-**Состояние:** `main` @ `fc2da86`, дерево чистое, **429 тестов зелёные**.
-Спринт 8 закрыт и проверен руками в Claude Desktop (чат + кодинг с tool-циклом).
+**Сделано — B12 (gateway-каталог):**
 
-**Что уже работает:**
+- `/v1/models` в схеме OpenRouter: `name`, `display_name`, `created`/`created_at`,
+  `context_length`, `architecture`, `pricing` + `pricing_1m`, `top_provider`,
+  `supported_parameters`, `capabilities`, `total_count`, `links`.
+- `GET /v1/models/{id}` (path/composite/bare), неизвестный — 404 в OpenAI-формате.
+- Роутинг уважает выбор клиента: `explicit` → `[AGENT:tag]` → каталог → `flash/qwen` → coordinator.
+- Cross-provider bare id: default → единственный → первый enabled (disabled отфильтрованы).
+- Шим пропускает новые wire-id (`provider/vendor/model`, bare из каталога) без подмены.
+- Конфиг `claude_gateway`: `require_tools`, `id_format` (`provider/vendor/model` | `bare`),
+  `hide_degraded`.
 
-- OpenAI-протокол: `/v1/chat/completions`, `/v1/models`.
-- Anthropic-протокол: `/v1/messages` (текст, SSE-стриминг, tools), `/v1/messages/count_tokens`.
-- Алиасы: `config.yaml` → `claude_shim.aliases` (Anthropic-id → любая модель).
-- Админка на `/admin`, учёт стоимости, бюджеты, fallback-цепочки ролей.
+**Закрыто — Claude Code Desktop + SmartRouter.**
 
-**Решения спринта 9 (приняты):**
+Клиент для «кастомных» gateway показывает только Claude-семейство. Проверено на живом
+клиенте: `provider/vendor/model` → 46 моделей, `bare` → 26 (дедуп Anthropic), **все —
+Anthropic**. Payload'ом не лечится (см. §3). Desktop используем с Anthropic напрямую.
 
-| # | Решение |
-|---|---|
-| D1 | Алиасы хранить в `routing.json` (`claude_aliases`), чтение — с фолбэком на `config.yaml` |
-| D2 | Добавить роль `worker_fast` для тира haiku (сабагенты Claude Code) |
-| D3 | При 5xx/503 на явной модели — кросс-провайдерный fallback |
+**Работает без desktop:**
 
-**Первые шаги (волна 0, B9):**
+- **Zed + SmartRouter** — полный каталог всех enabled-провайдеров, выбор любой модели.
+- **Claude Code CLI + шим** (`ANTHROPIC_BASE_URL` + `ANTHROPIC_DEFAULT_*_MODEL` = составные id) —
+  проверено в спринте 8: чат и кодинг с tool-циклом.
 
-1. `config.yaml` → `roles.worker_fast` (name, description, default_model, agents: []).
-2. `routing.json` → миграция: добавить `worker_fast` в `role_models`, если ключа нет
-   (иначе роль будет без модели в админке).
-3. `app/api/anthropic.py` → `role_map` + проброс `_role` внутрь.
-4. `app/api/chat.py` → `pop("_role")` до сборки тела и использовать для tuning/fallback.
-5. Тесты: `tests/phase11/` (новый каталог под спринт 9).
+**Отложено (не входит в спринт 9):**
+
+| # | Задача | Почему отложено | Когда вернуть |
+|---|---|---|---|
+| B11 | Алиасы из админки | мотивировано desktop-треком | если нужен ренейминг/курирование для Zed/CLI |
+| B9 | `worker_fast` + `role_map` | тиры нужны desktop/CLI | если используем CLI-тиры |
+| B10 | 503-fallback + `degraded` | общая устойчивость, не срочно | отдельным небольшим спринтом |
 
 **Команды:**
 
 ```bash
-venv\Scripts\python.exe -m pytest tests/ -q     # 429 passed, ~2.5 мин
-venv\Scripts\python.exe router.py               # запуск
+# bash (Git Bash / MSYS) — прямые слэши:
+venv/Scripts/python.exe -m pytest tests/ -q     # 475 passed, ~3 мин
+venv/Scripts/python.exe router.py               # запуск
+
+# cmd/PowerShell:
+venv\Scripts\python.exe -m pytest tests/ -q
+venv\Scripts\python.exe router.py
+
+# каталог
+curl -s http://127.0.0.1:8765/v1/models | python -m json.tool
 ```
 
-**Инварианты (полный список — `docs/SPRINT8_PLAN.md` §1):**
+**Инварианты** (полный список — `docs/SPRINT8_PLAN.md` §1):
 
 - граф импортов только вниз; `app/*` не импортирует `router`;
 - `router.py` — фасад: не присваивать `http_client` в нём;
 - пути — `app.paths.*`, изменяемые глобалы — `app.runtime.*`, в момент вызова;
 - тесты патчат `app.paths` / `app.runtime` / `app.proxy`, а не фасад;
-- `config.yaml` пишется только через `app/config_io.py` (комментарии сохраняются).
+- `config.yaml` пишется только через `app/config_io.py` (комментарии сохраняются);
+- `models_cache.json` — генерируемый, в `.gitignore`; не коммитить.
 
-## 1. Исходное состояние
+## 1. Контракт B12 (реализовано)
 
-- `app/` — 16 модулей, `router.py` — фасад (76 строк), два клиентских протокола:
-  OpenAI (`/v1/chat/completions`) и Anthropic (`/v1/messages`).
-- Anthropic-шим: текст, SSE-стриминг, tools, `count_tokens`, маппинг модели.
-- В `config.yaml` есть `claude_shim.model` и `claude_shim.aliases`
-  (сейчас все Anthropic-id → `routerai::deepseek/deepseek-v4.1-flash-1017`).
-- Замеренная стоимость: **0.0119 ₽/1k** входных токенов (deepseek) против
-  **0.1055 ₽/1k** (haiku через routerai) — разница 8.9×.
+### 1.1 `GET /v1/models`
 
-Инварианты (кратко, полный список — в `docs/SPRINT8_PLAN.md` §1):
-граф импортов только вниз; `router.py` — публичный фасад; пути через
-`app.paths.*`; изменяемые глобалы через `app.runtime.*`; тесты патчат `app.*`.
+Ответ:
 
-## 2. Задачи
+```json
+{"object": "list", "data": [{"...": "..."}], "total_count": 407, "links": {"next": null}}
+```
 
-| # | Задача | Приоритет | Волна |
-|---|---|---|---|
-| **B9** | `claude_shim.role_map`: тиры Claude Code (`opus`/`sonnet`/`haiku`) → роли роутера, чтобы админка управляла кодинг-клиентом | 🟠 P2 | 0 |
-| **B11** | Управление алиасами из админки: выбрать исходную модель из каталога, заменить на выбранную | 🟠 P2 | 1–2 |
-| **B10** | Каталог содержит модели, которые провайдер листит, но не отдаёт (503 у `claude-opus-4.1`) | 🟢 P3 | 3 |
+Entry:
 
-## 3. Волны и агенты
+```json
+{
+  "id": "routerai/deepseek/deepseek-v4.1-flash-1017",
+  "object": "model",
+  "type": "model",
+  "canonical_slug": "routerai/deepseek/deepseek-v4.1-flash-1017",
+  "name": "DeepSeek: V4.1 Flash",
+  "display_name": "RouterAI · DeepSeek: V4.1 Flash",
+  "created": 1767225600,
+  "created_at": "2026-01-01T00:00:00Z",
+  "description": "…",
+  "context_length": 1048576,
+  "architecture": {
+    "modality": "text->text",
+    "input_modalities": ["text"],
+    "output_modalities": ["text"],
+    "tokenizer": "Other",
+    "instruct_type": null
+  },
+  "pricing": {"prompt": "0.00000014", "completion": "0.00000055", "currency": "RUB"},
+  "pricing_1m": {"input": 0.14, "output": 0.55, "currency": "RUB"},
+  "top_provider": {"context_length": 1048576, "max_completion_tokens": null, "is_moderated": false},
+  "supported_parameters": ["tools", "tool_choice", "temperature"],
+  "capabilities": {"tools": true, "images": false, "reasoning": false},
+  "owned_by": "routerai",
+  "provider": "routerai"
+}
+```
 
-| Волна | Содержание | Агенты | Write scope |
-|---|---|---|---|
-| **0** | B9: `role_map` + проброс роли внутрь | `api`, `tests` | `app/api/anthropic.py`, `app/api/chat.py`, `tests/` |
-| **1** | B11 backend: API алиасов + персист | `api`, `tests` | `app/api/*`, `app/state.py`, `tests/` |
-| **2** | B11 frontend: секция Aliases в админке | `frontend` | `app/static/*` |
-| **3** | B10: поведение при 503 на явной модели | `api`, `tests` | `app/api/chat.py`, `app/routing.py`, `tests/` |
-| **4** | Финализация | `coordinator` | `docs/`, `README.md` |
+Правила:
 
-## 4. Контракты
+- `id` = `{provider}/{model_id}` (`provider/vendor/model`, если `model_id` содержит `/`).
+  `id_format: "bare"` → `{model_id}`; дубли между провайдерами схлопываются с приоритетом
+  `state.default_provider`; `model_id` без `/` (ollama) остаётся `provider/model_id`.
+- `created`: из кэша, иначе `provider_last_sync`, иначе 0; `created_at` — ISO-8601 UTC или null.
+- `pricing.prompt/completion` — за 1 токен строкой; `pricing_1m` — за 1M.
+- `capabilities`: `tools` = `"tools" in supported_parameters`;
+  `images` = `"image" in input_modalities`; `reasoning` = `"reasoning" in supported_parameters`.
+- `require_tools` (default true): из кэша исключаются только записи с **непустым**
+  `supported_parameters` без `tools`; пустой/отсутствующий — «неизвестно» и включается.
+  Модели из `config.yaml:models` включаются всегда (операторский override).
+- Провайдеры с `enabled:false` исключаются; дубли по id схлопываются; сортировка по `display_name`.
+- `total_count = len(data)`; пустой кэш → только config-модели + warning.
 
-### 4.1 B9 — `role_map`
+### 1.2 `GET /v1/models/{model_id:path}`
+
+- Возвращает entry (объект, не обёрнутый в `data`).
+- Принимает `provider/vendor/model`, `provider::vendor/model`, bare `vendor/model`.
+- Порядок матчинга: точное совпадение `id` → provider-hint → при неоднозначности `default`.
+- Неизвестный → `404` `{"error":{"message":"Model not found","type":"invalid_request_error","code":"model_not_found"}}`.
+
+### 1.3 Роутинг
+
+Порядок: `explicit provider::model` → `provider/vendor/model` (первый сегмент ∈ `state.providers`
+**и** остаток есть в каталоге; пустой каталог — доверяем) → `[AGENT:tag]` → попадание bare id
+в каталог (`role=""`) → `flash/qwen` → coordinator.
+
+Bare id, найденный в каталоге: кандидаты — только enabled-провайдеры;
+default → единственный → первый enabled → default.
+
+### 1.4 Шим
+
+`_resolve_internal_model`: `::` → как есть; `provider/vendor/model` (провайдер известен) → как есть;
+bare из каталога → как есть; иначе `claude_shim.model`. Шим вызывает `/v1/chat/completions`
+in-process, поэтому наследует роутинг/fallback.
+
+### 1.5 Конфиг
 
 ```yaml
-claude_shim:
-  role_map:
-    opus: coordinator
-    sonnet: worker_default
-    haiku: worker_fast      # новая роль для сабагентов
+claude_gateway:
+  require_tools: true
+  id_format: "provider/vendor/model"
+  hide_degraded: false
 ```
 
-Роль `worker_fast` добавляется в `config.yaml` (`roles.worker_fast`) и
-в `routing.json` (`role_models.worker_fast` + миграция при старте).
-Смысл: у сабагентов Claude Code — отдельная, более дешёвая модель,
-которую можно менять из админки независимо от coordinator.
+## 2. Тесты
 
-Порядок резолва модели в шиме:
+- Полный набор: **475 passed**.
+- `tests/phase11/` — 46 тестов: каталог, `require_tools`, lookup, роутинг, шим,
+  `created`, bare-формат, edge-case коллизии id с именем провайдера, изоляция `config.yaml`.
+- По ходу найдены и исправлены два расхождения с контрактом: path-форма сверяется
+  с каталогом; bare id выбирает только enabled-провайдера.
+- Исправлен баг изоляции: тесты вызывали `save_config_yaml` и переписывали реальный
+  `config.yaml`; теперь `paths.CONFIG_FILE` подменяется на tmp + регресс-тест.
 
-```
-aliases (exact) → aliases (bare id) → role_map (по имени claude-*/тира)
-→ составной id как есть → claude_shim.model → роль coordinator
-```
+## 3. ADR: почему desktop-трек закрыт
 
-Когда сработал `role_map`, шим передаёт внутрь явный признак роли
-(`body["_role"] = "<role>"`). `app/api/chat.py` его вычитывает и **удаляет
-до отправки провайдеру**, а роль использует для:
+| Режим `id_format` | Discovery | Комментарий |
+|---|---|---|
+| `provider/vendor/model` | **46** | все `claude-*`, routerai + openrouter |
+| `bare` (`vendor/model`) | **26** | те же модели, дубли между провайдерами схлопнуты |
 
-- `role_tuning` (temperature, max_tokens, system prompt prefix);
-- `role_fallbacks` — цепочка из вкладки Agents;
-- `max_tokens` cap по контексту модели.
+Выводы:
 
-Это и есть «агентская схема в кодинге»: главный агент Claude Code → роль
-coordinator, его сабагенты (тир haiku) → worker-роль.
+- Метаданные сработали (в пикере появились `name`/`description`/провайдер), но
+  **клиент оставляет только Anthropic-модели**.
+- Форма id не влияет: 46 → 26 — ровно дедуп Anthropic-записей.
+- Причина — политика клиента для «кастомных» gateway (`127.0.0.1` не в allowlist
+  доверенных, как `openrouter.ai`). Payload'ом не лечится.
+- Inference-тест клиента при этом ходит на `routerai/anthropic/claude-haiku-4.5` —
+  3-сегментные id он вызывать умеет.
 
-### 4.2 B11 — хранение и API алиасов
+**Решение:** не тратить силы на обход; desktop — с Anthropic напрямую; SmartRouter —
+для Zed/CLI/OpenAI-совместимых клиентов.
 
-**Решение D1:** алиасы живут в `routing.json` (`claude_aliases`), а не в
-`config.yaml`. Причины: `routing.json` уже правится админкой через
-`state.save_config`, это JSON без проблемы комментариев, и не нужно расширять
-`config_io`. Для совместимости шим читает: `routing.json.claude_aliases` →
-`config.yaml.claude_shim.aliases`.
+## 4. Что дальше
 
-API:
-
-```
-GET /claude/aliases
-  → {"aliases": {"<source>": "<target>"}, "source": "routing.json"|"config.yaml"}
-
-PUT /claude/aliases
-  body: {"aliases": {"<source>": "<target>", ...}}
-  валидация:
-    - source — непустая строка;
-    - target содержит "::" и провайдер существует в state.providers;
-    - пустой объект допустим (сброс всех алиасов);
-  → {"status": "ok", "count": N}
-```
-
-Персист — `await state.save_config({"claude_aliases": {...}})`, затем
-`state.config` уже содержит новые значения.
-
-### 4.3 B11 — UI
-
-Вкладка **Models** (рядом с каталогом) — секция **🔀 Model aliases**:
-
-- таблица `source → target` с кнопкой удаления строки;
-- «Add alias»: `source` — select из каталога, отсортированный по `created`
-  (старые модели сверху — ровно те, что предлагает Claude Desktop),
-  `target` — select из всех моделей каталога;
-- кнопка «Save aliases» → `PUT /claude/aliases`, затем перерисовка;
-- подсказка: «клиент видит source, роутер вызывает target».
-
-### 4.4 B10 — 503 на явной модели
-
-Варианты (решение D3):
-
-| Вариант | Что делает |
-|---|---|
-| (a) fallback | при 5xx/503 на явной модели пробовать ту же модель у другого провайдера (флаг `cross_provider_fallback_for_explicit`, сейчас `false`) |
-| (b) фильтр | помечать в каталоге модели, которые уже отдавали 5xx, и не показывать в `/v1/models` |
-| (c) оба | fallback + пометка |
-
-Рекомендация: **(a)** — дешево и сразу убирает «9 ретраев → All models failed».
-
-## 5. DoD спринта 9
-
-- [ ] Claude Code в кодинге использует модель роли coordinator; сабагенты — `worker_fast`.
-- [ ] Роль `worker_fast` видна в админке (Agents / Fine Tuning) и имеет свою модель.
-- [ ] Цепочка `role_fallbacks` из админки срабатывает в кодинге (проверить на отключённом провайдере).
-- [ ] В админке можно добавить/удалить алиас, изменения переживают рестарт.
-- [ ] Явная модель с 503 не валит запрос целиком (fallback или внятная ошибка).
-- [ ] 429 + новые тесты зелёные после каждой волны.
-- [ ] `import router` совместим, `python router.py` работает.
-
-## 6. Риски
-
-| Риск | Митигация |
-|---|---|
-| `_role` утечёт в тело запроса к провайдеру | `pop` до сборки тела + тест на отсутствие ключа |
-| `role_map` молча меняет поведение существующих клиентов | порядок резолва: aliases → role_map → pass-through; тесты на каждый шаг |
-| PUT алиасов позволит подсунуть произвольный провайдер | валидация target по `state.providers` |
-| Перенос алиасов в `routing.json` ломает текущий `config.yaml` | чтение из двух мест, приоритет `routing.json` |
-| UI перезапишет `config.yaml` целиком | алиасы в `routing.json`; `config.yaml` не трогаем |
-
-## 7. Открытые решения
-
-| # | Вопрос | Решение | Статус |
-|---|---|---|---|
-| **D1** | Где хранить алиасы | **`routing.json`** (`claude_aliases`), чтение с фолбэком на `config.yaml` | ✅ принято |
-| **D2** | Роли для тиров | **(b)** добавить `worker_fast` в `config.yaml` для тира haiku | ✅ принято |
-| **D3** | Поведение при 503 на явной модели | **(a) fallback** на другого провайдера | ✅ принято |
-
-## 8. Ручная проверка
-
-1. В админке → Models → Model aliases: добавить `anthropic/claude-opus-4.1` → `routerai::deepseek/deepseek-v4.1-flash-1017`, сохранить, перезапустить роутер, убедиться, что алиас пережил рестарт.
-2. Claude Code, кодинг: выбрать Opus → в логах `🔀 alias:` и `💰` по целевой модели.
-3. Включить `role_map` и `role_fallbacks` для coordinator → отключить routerai → запрос должен уйти на второго провайдера (строка `🔄 Повтор`/fallback в логах).
-4. Выбрать модель, которая отдаёт 503 → запрос не должен падать после 9 ретраев.
+- Закоммитить волну 0 (B12 + тесты + доки).
+- Основной клиент — Zed; каталог `/v1/models` теперь полноценный.
+- Отложенный бэклог (B9/B10/B11) — отдельными задачами по запросу.

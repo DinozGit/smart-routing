@@ -51,13 +51,29 @@ def fresh_http_client():
 
 
 @pytest.fixture(autouse=True, scope="function")
-def isolate_config(tmp_path):
+def isolate_config(tmp_path, monkeypatch):
     """
-    Изолирует routing.json и models_cache.json от продакшен-файлов.
-    Подменяет state.config_file и state.models_cache_file на временные,
-    чтобы тесты не портили реальные файлы.
+    Изолирует routing.json, models_cache.json и config.yaml от продакшен-файлов.
+
+    Подменяет state.config_file и state.models_cache_file на временные, а
+    ``app.paths.CONFIG_FILE`` — на tmp-копию, чтобы тесты не портили реальные
+    файлы (``save_config_yaml`` читает путь из ``app.paths`` в момент вызова).
     """
     import router
+    from app import paths as app_paths
+
+    # config.yaml: эндпоинты (PUT /budgets, POST /providers, PUT /currency)
+    # вызывают save_config_yaml → _write_config_yaml, который пишет
+    # app.paths.CONFIG_FILE. Без подмены pytest переписывает боевой файл.
+    real_config_yaml = app_paths.CONFIG_FILE
+    tmp_config_yaml = tmp_path / "config.yaml"
+    try:
+        tmp_config_yaml.write_bytes(real_config_yaml.read_bytes())
+    except OSError:
+        tmp_config_yaml.write_text(
+            "currency:\n  base: RUB\n  usd_rate: 90.0\n", encoding="utf-8"
+        )
+    monkeypatch.setattr(app_paths, "CONFIG_FILE", tmp_config_yaml)
 
     # Сохраняем оригиналы
     orig_config_file = router.state.config_file
@@ -66,6 +82,7 @@ def isolate_config(tmp_path):
     orig_available_models = dict(router.state.available_models)
     orig_usage_file = getattr(router.state, "usage_file", None)
     orig_usage = copy.deepcopy(getattr(router.state, "usage", {}))
+    orig_claude_gateway = copy.deepcopy(router.cfg.get("claude_gateway"))
 
     # Берём модели из ROLES_CFG напрямую (НЕ через get_role_default_model —
     # она уже читает из state.config, который ещё не подменён)
@@ -121,6 +138,14 @@ def isolate_config(tmp_path):
     router.state.models_by_provider = {}
     router.state.provider_last_sync = {}
 
+    # claude_gateway — детерминированный дефолт: тесты не зависят от
+    # config.yaml (там id_format может быть "bare").
+    router.cfg["claude_gateway"] = {
+        "require_tools": True,
+        "id_format": "provider/vendor/model",
+        "hide_degraded": False,
+    }
+
     yield
 
     # Восстанавливаем
@@ -131,6 +156,10 @@ def isolate_config(tmp_path):
     if orig_usage_file is not None:
         router.state.usage_file = orig_usage_file
     router.state.usage = orig_usage
+    if orig_claude_gateway is None:
+        router.cfg.pop("claude_gateway", None)
+    else:
+        router.cfg["claude_gateway"] = orig_claude_gateway
     # models_by_provider и provider_last_sync не восстанавливаем — 
     # следующий тест начнёт с чистого листа
     router.state.models_by_provider = {}

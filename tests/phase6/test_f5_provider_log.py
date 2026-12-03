@@ -3,9 +3,9 @@ Phase 6 — F5: INFO-лог выбора провайдера.
 
 Контракт: docs/PROVIDER_CONTRACT.md, раздел F5, тест 15.
 
-Голый ID доступен только у не-default провайдера при
-allow_cross_provider_bare_id=false → INFO-запись про использование default
-с упоминанием флага. Логи пишутся модульным logger → ловим через caplog.
+Спринт 9 (D4): голый ID, найденный в каталоге, уважаем — выбирается
+единственный провайдер, у которого он есть, с INFO-логом `источник: каталог`.
+Логи пишутся модульным logger → ловим через caplog.
 """
 
 import logging
@@ -21,7 +21,7 @@ class TestF5ProviderChoiceLog:
     """F5: лог обоснования выбора провайдера."""
 
     def test_log_records_provider_choice(self, caplog, clean_providers):
-        """Голый ID только у openrouter → INFO-лог про default (fail-closed)."""
+        """Голый ID только у openrouter → INFO-лог о выборе провайдера каталога."""
         router.state.default_provider = "routerai"
         router.state.models_by_provider = {
             "routerai": ["deepseek/deepseek-v4-flash"],
@@ -31,8 +31,7 @@ class TestF5ProviderChoiceLog:
         with caplog.at_level(logging.INFO, logger=router.logger.name):
             prov, _ = router.resolve_model_spec("qwen/qwen3-coder-next", "client")
 
-        assert prov == "routerai"
+        assert prov == "openrouter"
         assert any(
-            "allow_cross_provider_bare_id=false" in rec.getMessage()
-            for rec in caplog.records
-        ), "Нет INFO-лога F5 о выборе default провайдера"
+            "источник: каталог" in rec.getMessage() for rec in caplog.records
+        ), "Нет INFO-лога F5 о выборе провайдера из каталога"
