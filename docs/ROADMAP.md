@@ -909,3 +909,12 @@ class SkillEngine:
 
 > **B1–B8** — закрыты (спринты 7–8). **B12** — выполнено в спринте 9. **B9–B11** — отложены:
 > [`docs/SPRINT9_PLAN.md`](SPRINT9_PLAN.md).
+
+---
+
+## 🧩 Спринт 10 (план) — команда на LibreChat / LobeChat + SmartRouter
+
+Передача в новый чат: [`docs/SPRINT10_PLAN.md`](SPRINT10_PLAN.md).
+
+Цель: перевести 2 сотрудников (дизайнер, SMM) с syntx.ai на UI + SmartRouter.
+Открытые вопросы (UI, размещение, скоуп генерации) — в §6 плана; варианты скоупа — в §7.
