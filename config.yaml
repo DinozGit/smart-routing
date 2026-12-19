@@ -52,7 +52,7 @@ providers:
     pricing_mode: auto
     default: true
     verify_ssl: true
-    ca_bundle: ""
+    ca_bundle: ''
     extra_headers: {}
   openrouter:
     enabled: true
@@ -64,7 +64,7 @@ providers:
     pricing_mode: auto
     default: false
     verify_ssl: true
-    ca_bundle: ""
+    ca_bundle: ''
     extra_headers:
       HTTP-Referer: https://github.com/DinozGit/smart-routing
       X-Title: SmartRouter
@@ -73,17 +73,17 @@ providers:
     display_name: Ollama (local)
     base_url: http://localhost:11434/v1/chat/completions
     models_endpoint: http://localhost:11434/api/tags
-    api_key_env: ""
+    api_key_env: ''
     requires_api_key: false
     pricing_mode: free
     default: false
     verify_ssl: true
-    ca_bundle: ""
+    ca_bundle: ''
     extra_headers: {}
 
 currency:
   base: RUB
-  usd_rate: 83.0415        # 1 USD = 83.0415 ₽ (RUB за 1 USD)
+  usd_rate: 83.7233        # 1 USD = 83.7233 ₽ (RUB за 1 USD)
   auto_update:
     enabled: false
     url: "https://www.cbr-xml-daily.ru/daily_json.js"
@@ -130,11 +130,11 @@ roles:
 
 budgets:
   enabled: false
-  period: monthly
+  period: total
   action: warn
   providers:
-    routerai: 1000
-    openrouter: 300
+    routerai: 1000.0
+    openrouter: 300.0
 
 server:
   admin_host: 127.0.0.1
