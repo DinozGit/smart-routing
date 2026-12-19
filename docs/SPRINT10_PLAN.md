@@ -179,3 +179,94 @@ syntx.ai — агрегатор **генеративных** инструмен�
 - [`docs/SPRINT9_PLAN.md`](SPRINT9_PLAN.md) — B12 и ADR по Claude Desktop.
 - [`docs/PROVIDER_CONTRACT.md`](PROVIDER_CONTRACT.md) — контракт провайдеров/каталога.
 - [`docs/ROADMAP.md`](ROADMAP.md) — бэклог.
+
+## 11. RouterAI: генерация изображений и видео (проверено)
+
+`GET /api/v1/models` — **641 модель**: `text` 327, `image` 60, `video` 39,
+`image+text` 11, `speech` 48, `embeddings` 48, `decisions` 44, `transcription` 33,
+`rerank` 16, `3d` 10.
+
+Примеры:
+
+- изображения: `google/gemini-3.1-flash-image` (Nano Banana 2),
+  `google/gemini-3-pro-image`, `openai/gpt-image-2.6-sunburst`,
+  `black-forest-labs/flux-3-1-image`, `bytedance/seedream-4.5`, `recraft/recraft-v4.1`;
+- видео: `google/veo-3.1-fast`, `kwaivgi/kling-v4.5-preview`, `runway/gen-4.5`,
+  `bytedance/seedance-2.5-flash`, `meta/muse-video-2`.
+
+Эндпоинты (проверено пустым POST):
+
+- `POST /api/v1/images/generations` → `400 {"error":{"message":"model is missing"}}`;
+- `POST /api/v1/videos` → то же.
+
+Пример видео-запроса (из доков RouterAI):
+
+```bash
+curl -X POST "https://routerai.ru/api/v1/videos" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"google/veo-3.1-fast","prompt":"Неоновый город под дождём","aspect_ratio":"16:9","duration":5,"resolution":"720p"}'
+```
+
+Цены видео — за секунду (по данным RouterAI на 19.12.2026): Veo 3.1 Lite от 3,25 ₽,
+Kling v4.5 Preview от 5,32 ₽, Veo 3.1 Fast от 8 ₽, Seedance 2.5 ≈ 25 ₽.
+
+**Чего не хватает SmartRouter:**
+
+1. Нет прокси `/v1/images/generations` и `/v1/videos`.
+2. Синк выбрасывает non-text модели (`app/state.py:764-766`) — 314 генеративных
+   моделей не попадают в `/v1/models`.
+3. `require_tools` к ним не применим (tools у них нет).
+4. Видео — отдельный формат (job/polling, `duration`/`resolution`/`aspect_ratio`).
+
+**Что нужно (скоуп B/C):** прокси-эндпоинты + выбор модели + учёт стоимости;
+хранить non-text модели отдельно; отдавать в каталоге с `output_modalities`;
+для видео — async job/polling; UI, который умеет image/video.
+
+## 12. Готовые варианты чата и интеграции
+
+**RouterAI сам** (без установки на сервер):
+
+- веб-чат `/chat` + Telegram-бот;
+- «командная работа»: общий баланс, приглашение коллег, роли, индивидуальные
+  лимиты, аналитика расходов;
+- генерация изображений и видео прямо в веб-чате (страница `/ai-video`);
+- серверы в РФ, реестр ПО РФ, оператор ПДн — важно для корпоративных требований.
+- Минус: это платформа RouterAI, **SmartRouter в цепочке нет**.
+
+**Open-source self-hosted** (RouterAI OpenAI-совместим: base URL
+`https://routerai.ru/api/v1` + ключ):
+
+- **Open WebUI** — лучший кандидат для компании: multi-user, RBAC, админка,
+  OpenAI-совместимые подключения, встроенная генерация изображений через
+  OpenAI-совместимый image-endpoint (проверить `IMAGES_OPENAI_API_BASE_URL`
+  в актуальной версии), TTS/STT. Видео — не встроено.
+- **LibreChat** — multi-user, admin, Model Specs, кастомные endpoint'ы;
+  image gen (DALL·E/SD); видео — нет.
+- **LobeChat** — AI Image с многими провайдерами; видео — проверить.
+
+Готовой «одной кнопки» (RouterAI + конкретный OSS-чат + видео) не найдено:
+`/integrations` — 404, в доках только OpenAI-совместимость. Проверять на пилоте.
+
+## 13. Свой чат на Rust?
+
+Идея: написать свой чат на Rust и доделать SmartRouter для генерации.
+
+**За:** контроль, производительность, один бинарь, свой UX, тесная интеграция.
+
+**Против (для 2 сотрудников):**
+
+- Чат — это продукт: auth, пользователи, история, SSE-стриминг, markdown/код,
+  загрузка файлов и картинок, vision, генерация и галереи, async-видео, админка,
+  безопасность, i18n. Это месяцы, а не спринт.
+- Rust-фронтенд (Leptos/Yew/Dioxus) для rich-chat UI менее зрелый, чем React/Next.
+- Переписывать SmartRouter на Rust смысла мало: узкое место — латентность
+  провайдеров, а не Python; потеря 475 тестов и риск регрессий.
+- Существующие UI (Open WebUI/LibreChat/LobeChat) уже решают auth/историю/стриминг.
+
+**Рекомендация:**
+
+- Сейчас: не писать чат с нуля; взять Open WebUI или LibreChat, а SmartRouter
+  (Python) дополнять эндпоинтами генерации.
+- Rust — только как отдельный эксперимент/небольшой сервис (например,
+  оркестратор видео-джобов) или Tauri-клиент позже, вне критического пути.
